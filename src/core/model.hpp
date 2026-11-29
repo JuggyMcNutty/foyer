@@ -60,6 +60,10 @@ namespace Foyer {
     // codes are the raw MSC_SCAN values (HID usage, page<<16|usage<<8).
     struct AirmouseSettings {
         bool enabled = true;
+        // Pointer input (motion hover, wheel, clicks) in the launcher. Off by
+        // default: gamescope draws no cursor over Foyer, so an invisible
+        // pointer would steal focus. Buttons (incl. OK) work either way.
+        bool pointer = false;
         std::string match = "XING WEI";      // USB product/manufacturer substring
         std::map<int, std::string> keys;     // code -> action name (default if missing)
         std::map<int, std::string> labels;   // code -> label override ("")

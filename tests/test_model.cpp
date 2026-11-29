@@ -222,6 +222,7 @@ TEST_CASE("airmouse settings round-trip") {
     s.airmouse.enabled = false;
     s.airmouse.match = "XING WEI";
     s.airmouse.keys[0x0C0044] = "Accept";
+    s.airmouse.pointer = true;
     s.airmouse.keys[458853] = "None";
     s.airmouse.labels[0x0C0224] = "My button";
     REQUIRE(save_settings(d / "settings.toml", s));
@@ -230,6 +231,7 @@ TEST_CASE("airmouse settings round-trip") {
     CHECK(r.airmouse.match == "XING WEI");
     CHECK(r.airmouse.keys.size() == 2);
     CHECK(r.airmouse.keys.at(0x0C0044) == "Accept");
+    CHECK(r.airmouse.pointer == true);
     CHECK(r.airmouse.keys.at(458853) == "None");
     CHECK(r.airmouse.labels.at(0x0C0224) == "My button");
     // hand-written file with bare integer keys in an inline table

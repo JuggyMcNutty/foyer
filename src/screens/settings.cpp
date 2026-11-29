@@ -1084,6 +1084,14 @@ namespace Foyer {
             enable_->set_value(kit::onoff(st.airmouse.enabled));
             app_.save_settings();
         };
+        auto *ptr = row("Pointer", kit::onoff(s.airmouse.pointer), nullptr, "mouse",
+                        "Motion, hover and wheel in the launcher (no cursor is drawn). Buttons always work");
+        ptr->on_activate = [this, ptr] {
+            auto &st = app_.settings();
+            st.airmouse.pointer = !st.airmouse.pointer;
+            ptr->set_value(kit::onoff(st.airmouse.pointer));
+            app_.save_settings();
+        };
         kit::section(&b, "Buttons");
         buttons_ = &b;   // rows go directly into the list
         std::set<int> codes(kKnownAirCodes, std::end(kKnownAirCodes));

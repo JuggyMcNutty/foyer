@@ -797,11 +797,13 @@ void App::handle(SDL_Event &e)
             break;
         }
         case SDL_EVENT_MOUSE_MOTION:
+            if (!settings_.airmouse.pointer) break;   // pointer input off
             last_input_ = SDL_GetTicks();
             if (!app_proc_.alive() && !overlay_proc_.alive())
                 engine_->pointer_move(e.motion.x, e.motion.y);
             break;
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            if (!settings_.airmouse.pointer) break;   // OK still arrives via the air mouse reader
             last_input_ = SDL_GetTicks();
             if (app_proc_.alive() || overlay_proc_.alive()) break;   // app/panel owns the pointer
             if (e.button.button == SDL_BUTTON_LEFT && settings_.mouse_select)
@@ -810,6 +812,7 @@ void App::handle(SDL_Event &e)
                 engine_->pointer_click(3);
             break;
         case SDL_EVENT_MOUSE_WHEEL:
+            if (!settings_.airmouse.pointer) break;
             if (app_proc_.alive() || overlay_proc_.alive()) break;
             engine_->pointer_wheel(e.wheel.y);
             break;

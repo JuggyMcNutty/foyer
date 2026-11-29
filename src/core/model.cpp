@@ -232,6 +232,7 @@ namespace Foyer {
                 auto am = kv.second.as_table();
                 if (!am) break;
                 get(*am, "enabled", s.airmouse.enabled);
+                get(*am, "pointer", s.airmouse.pointer);
                 get(*am, "match", s.airmouse.match);
                 for (const auto &kv2 : *am) {
                     std::string k = std::string(kv2.first);
@@ -283,7 +284,8 @@ namespace Foyer {
         t.insert("screensaver", toml::table{{"enabled", s.screensaver}, {"idle_seconds", s.screensaver_idle_s},
                                             {"dim_percent", s.screensaver_dim}});
         {
-            toml::table am{{"enabled", s.airmouse.enabled}, {"match", s.airmouse.match}};
+            toml::table am{{"enabled", s.airmouse.enabled}, {"pointer", s.airmouse.pointer},
+                           {"match", s.airmouse.match}};
             toml::table keys, labels;
             for (auto &[code, name] : s.airmouse.keys) keys.insert(std::to_string(code), name);
             for (auto &[code, name] : s.airmouse.labels) labels.insert(std::to_string(code), name);
