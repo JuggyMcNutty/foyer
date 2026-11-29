@@ -995,8 +995,9 @@ namespace Foyer {
 
     // ---- air mouse ------------------------------------------------------------------
     static const int kKnownAirCodes[] = {
-        0x090001, 0x010081, 0x070065, 0x07002A, 0x0C00CF, 0x0C0223,
-        0x0C0224, 0x0C00EA, 0x0C00E9, 0x0C0042, 0x0C0043, 0x0C0044, 0x0C0045,
+        // XING WEI 2.4G, in remote order (see airmouse_default_label)
+        0x010081, 0x0C0042, 0x0C0043, 0x0C0044, 0x0C0045, 0x0C0041, 0x090001, 0x0C0224,
+        0x07002A, 0x0C0223, 0x070065, 0x0C00CF, 0x0C00E2, 0x0C00E9, 0x0C00EA,
     };
 
     void AirMousePage::refresh_status()

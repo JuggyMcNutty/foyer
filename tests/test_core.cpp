@@ -440,25 +440,32 @@ TEST_CASE("action names round-trip") {
     CHECK(std::string(action_name(Action::VolDown)) == "VolDown");
     size_t n = 0;
     const Action *acts = remap_actions(n);
-    CHECK(n == 12);
+    CHECK(n == 13);
     CHECK(acts[0] == Action::None);
 }
 
 TEST_CASE("default keymap from the XING WEI capture") {
-    CHECK(airmouse_default_action(0x090001) == "Accept");   // left click
-    CHECK(airmouse_default_action(0x07002A) == "Accept");   // click button
-    CHECK(airmouse_default_action(0x0C0044) == "Accept");   // enter
-    CHECK(airmouse_default_action(0x0C0224) == "Accept");   // return
-    CHECK(airmouse_default_action(0x0C00CF) == "Back");     // del
-    CHECK(airmouse_default_action(0x0C0223) == "Mute");
+    CHECK(airmouse_default_action(0x0C0042) == "Up");
+    CHECK(airmouse_default_action(0x0C0043) == "Down");
+    CHECK(airmouse_default_action(0x0C0044) == "Left");
+    CHECK(airmouse_default_action(0x0C0045) == "Right");
+    CHECK(airmouse_default_action(0x090001) == "Accept");   // OK (left click)
+    CHECK(airmouse_default_action(0x0C0041) == "Accept");   // Menu Pick
+    CHECK(airmouse_default_action(0x0C0224) == "Back");     // AC Back
+    CHECK(airmouse_default_action(0x07002A) == "Back");     // Backspace
+    CHECK(airmouse_default_action(0x0C0223) == "Home");     // AC Home
+    CHECK(airmouse_default_action(0x070065) == "Menu");     // Application key
+    CHECK(airmouse_default_action(0x0C00E2) == "Mute");
     CHECK(airmouse_default_action(0x0C00EA) == "VolDown");
     CHECK(airmouse_default_action(0x0C00E9) == "VolUp");
-    CHECK(airmouse_default_action(0x070065) == "None");     // power: inert
-    CHECK(airmouse_default_action(0x0C0042) == "None");     // menu keys: user's call
-    CHECK(airmouse_default_label(0x070065) == "Power");
-    CHECK(airmouse_default_label(0x090001) == "Left click");
+    CHECK(airmouse_default_action(0x010081) == "Power");    // power menu, never instant
+    CHECK(airmouse_default_action(0x0C00CF) == "None");     // mic: user's call
+    CHECK(airmouse_default_label(0x010081) == "Power");
+    CHECK(airmouse_default_label(0x0C00CF) == "Mic");
+    CHECK(airmouse_default_label(0x090001) == "OK");
     CHECK(airmouse_default_label(0xC00000) == "Button");    // unknown
     CHECK(parse_action(airmouse_default_action(0x0C00E9)) == Action::VolUp);
+    CHECK(parse_action(airmouse_default_action(0x010081)) == Action::Power);
 }
 
 TEST_CASE("MSC press/release pairing, cross-node dedup and sweep") {

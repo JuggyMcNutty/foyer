@@ -7,23 +7,26 @@
 #include <thread>
 #include <atomic>
 #include <cstdint>
+#include <vector>
 
 namespace Foyer {
     // Reads 2.4G "air mouse" USB composite devices straight from /dev/input.
     //
-    // These devices report their buttons (including left/right click!) not as
-    // EV_KEY/BTN_* but as EV_MSC MSC_SCAN: a 24-bit HID usage (page<<16 |
-    // usage<<8), with a press and a release MSC report for one physical press.
-    // The compositor never sees MSC_SCAN, so the launcher reads it itself and
-    // turns it into semantic Actions via the remap table (Settings → Air
-    // mouse). Pointer motion (REL_X/REL_Y) is left to the compositor/SDL.
+    // Every button arrives as an EV_MSC MSC_SCAN HID usage (page<<16 | usage)
+    // in its own report, normally followed by the kernel's EV_KEY translation
+    // (whose value 1/0/2 gives press/release/repeat). The remap table
+    // (Settings → Air mouse) is keyed by the usage, so a button is mappable
+    // even when the kernel has no key for it. Usages without an EV_KEY fall
+    // back to MSC pairing (step()). Pointer motion (REL_X/REL_Y) is left to
+    // the compositor/SDL.
     //
     // Device match: case-insensitive substring against the USB
     // product/manufacturer strings of the device owning an event node
     // (default "XING WEI"), falling back to the evdev name.
     class Airmouse {
     public:
-        using Callback = std::function<void(int code, bool pressed)>;
+        enum Edge { Release = 0, Press = 1, Repeat = 2 };
+        using Callback = std::function<void(int code, int edge)>;
 
         explicit Airmouse(Callback cb);
         ~Airmouse();
@@ -31,6 +34,12 @@ namespace Foyer {
         void start();
         void stop();
         void set_match(const std::string &s);
+        // Exclusively grab nodes (EVIOCGRAB) so their keys reach only us, not
+        // the compositor/SDL/other evdev readers. `buttons` = keyboard and
+        // consumer nodes, `system` = the Power/Sleep node (keeps acpid from
+        // powering off). Pointer nodes are never grabbed. Applied
+        // asynchronously by the reader thread.
+        void set_grab(bool buttons, bool system);
 
         bool connected() const { return connected_.load(); }
         std::string device_name() const;
@@ -44,15 +53,18 @@ namespace Foyer {
         // one are mirrors of the same physical press and are ignored.
         // Returns +1 press edge, -1 release edge, 0 ignored mirror.
         static const uint64_t DEDUP_US = 100000;   // 100 ms
+        static const uint64_t REPEAT_DELAY_US = 400000;
+        static const uint64_t REPEAT_RATE_US = 80000;
         static int step(int code, uint64_t now, std::map<int, std::pair<bool, uint64_t>> &held);
         // Auto-release a code held for more than `window_us` (lost release).
         static void sweep(std::map<int, std::pair<bool, uint64_t>> &held, uint64_t now, uint64_t window_us,
                           std::vector<int> *released);
 
-    private:
-        void thread_loop();
         // True if the event node belongs to a matching air mouse; fills name.
         static bool matches(const std::string &node, const std::string &match, std::string *name);
+
+    private:
+        void thread_loop();
         // USB product/manufacturer of the device owning an event node.
         static bool sysfs_usb_name(const std::string &node, std::string &out);
 
@@ -60,6 +72,7 @@ namespace Foyer {
         std::thread thread_;
         std::atomic<bool> running_{false};
         std::atomic<bool> connected_{false};
+        std::atomic<bool> grab_buttons_{false}, grab_system_{false};
         std::string match_ = "XING WEI";
         mutable std::mutex name_mu_;
         std::string devname_;    // guarded by name_mu_

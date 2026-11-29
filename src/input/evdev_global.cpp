@@ -43,6 +43,7 @@ void Foyer::EvdevGlobal::thread_loop()
     std::map<std::string, int> open_fds;   // node name -> fd
     auto add = [&](const std::string &name) {
         if (name.rfind("event", 0) != 0 || open_fds.count(name)) return;
+        if (skip_ && skip_(name)) return;
         std::string path = "/dev/input/" + name;
         int fd = -1;
         for (int i = 0; i < 20 && fd < 0; i++) {   // udev may still be fixing permissions

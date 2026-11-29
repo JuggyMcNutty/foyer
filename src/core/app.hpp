@@ -98,6 +98,7 @@ namespace Foyer {
         void toast(const std::string &msg, bool error = false);
         void open_settings(const std::string &page = "");
         void open_quick_panel();
+        void open_power_menu();         // Sleep / Restart / Shut down sheet
         void refresh_status();
 
         // helpers for screens
@@ -131,12 +132,14 @@ namespace Foyer {
         bool quit_ = false;
         Uint64 last_input_ = 0, last_status_ = 0, last_frame_ = 0;
         bool screensaver_ = false;
+        const void *power_sheet_ = nullptr;  // identity of the open power sheet (never dereferenced)
         int frames_ = 0;
 #ifdef FOYER_EVDEV
         std::unique_ptr<EvdevGlobal> evdev_;
         std::unique_ptr<Airmouse> airmouse_;
         std::vector<AirActivity> air_pending_;
-        void on_airmouse(int code, bool pressed);
+        void on_airmouse(int code, int edge);
+        void update_air_grab();
         Action resolve_air_action(int code) const;
 #endif
 #ifdef FOYER_CEC

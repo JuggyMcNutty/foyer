@@ -14,6 +14,7 @@ namespace Foyer {
         Up, Down, Left, Right,
         Accept, Back, Home, Menu,
         VolUp, VolDown, Mute,
+        Power,     // power options (sleep / restart / shut down)
     };
 
 
@@ -31,6 +32,7 @@ namespace Foyer {
             case Action::VolUp: return "VolUp";
             case Action::VolDown: return "VolDown";
             case Action::Mute: return "Mute";
+            case Action::Power: return "Power";
             default: return "None";
         }
     }
@@ -45,6 +47,7 @@ namespace Foyer {
             {"accept", Action::Accept}, {"back", Action::Back},
             {"home", Action::Home}, {"menu", Action::Menu},
             {"volup", Action::VolUp}, {"voldown", Action::VolDown}, {"mute", Action::Mute},
+            {"power", Action::Power},
         };
         std::string l = s;
         for (char &c : l) c = (char) std::tolower((unsigned char) c);
@@ -59,34 +62,43 @@ namespace Foyer {
         static const Action list[] = {
             Action::None, Action::Up, Action::Down, Action::Left, Action::Right,
             Action::Accept, Action::Back, Action::Home, Action::Menu,
-            Action::VolUp, Action::VolDown, Action::Mute,
+            Action::VolUp, Action::VolDown, Action::Mute, Action::Power,
         };
         count = std::size(list);
         return list;
     }
 
-    // Air mouse defaults, from the XING WEI 2.4G capture: buttons arrive as
-    // MSC_SCAN HID usages (page<<16 | usage<<8).
-    //   0x090001 Button 1 (left click)   0x010081 Desktop Y (wheel)
-    //   0x070065 System Power            0x07002A keyboard 0x2A (back/del)
-    //   0x0C0042..0x0C0045 enter/menu 1..3, 0x0C0223 mute, 0x0C00CF del,
-    //   0x0C0224 return, 0x0C00EA vol down, 0x0C00E9 vol up
+    // Air mouse defaults, from a full XING WEI 2.4G (4842:0001) capture.
+    // Every button arrives as MSC_SCAN HID usage (page<<16 | usage) plus the
+    // kernel's EV_KEY translation (in brackets):
+    //   0x0C0042..45 Menu Up/Down/Left/Right  D-pad   [KEY_UP/DOWN/LEFT/RIGHT]
+    //   0x0C0041     Menu Pick                Select  [KEY_SELECT]
+    //   0x090001     Button 1                 OK      [BTN_LEFT, pointer node]
+    //   0x0C0224     AC Back                  Back    [KEY_BACK]
+    //   0x07002A     Keyboard Backspace       Backspace [KEY_BACKSPACE]
+    //   0x0C0223     AC Home                  Home    [KEY_HOMEPAGE]
+    //   0x070065     Keyboard Application     Menu    [KEY_COMPOSE]
+    //   0x0C00CF     Voice Command            Mic     [KEY_VOICECOMMAND]
+    //   0x0C00E2/E9/EA Mute / Vol up / Vol down       [KEY_MUTE/VOLUMEUP/DOWN]
+    //   0x010081     System Power Down        Power   [KEY_POWER, system node]
     inline std::string airmouse_default_label(int code)
     {
         switch (code) {
-            case 0x090001: return "Left click";
-            case 0x010081: return "Wheel";
-            case 0x070065: return "Power";
-            case 0x07002A: return "Click";
-            case 0x0C00CF: return "Del";
-            case 0x0C0223: return "Mute";
-            case 0x0C0224: return "Return";
-            case 0x0C00EA: return "Vol down";
+            case 0x0C0042: return "Up";
+            case 0x0C0043: return "Down";
+            case 0x0C0044: return "Left";
+            case 0x0C0045: return "Right";
+            case 0x0C0041: return "Select";
+            case 0x090001: return "OK";
+            case 0x0C0224: return "Back";
+            case 0x07002A: return "Backspace";
+            case 0x0C0223: return "Home";
+            case 0x070065: return "Menu";
+            case 0x0C00CF: return "Mic";
+            case 0x0C00E2: return "Mute";
             case 0x0C00E9: return "Vol up";
-            case 0x0C0042: return "Menu 2";
-            case 0x0C0043: return "Menu 3";
-            case 0x0C0044: return "Enter";
-            case 0x0C0045: return "Menu 1";
+            case 0x0C00EA: return "Vol down";
+            case 0x010081: return "Power";
             default: return "Button";
         }
     }
@@ -95,15 +107,21 @@ namespace Foyer {
     inline std::string airmouse_default_action(int code)
     {
         switch (code) {
-            case 0x090001: return "Accept";   // left click
-            case 0x07002A: return "Accept";   // the click button
-            case 0x0C0044: return "Accept";   // enter
-            case 0x0C0224: return "Accept";   // return
-            case 0x0C00CF: return "Back";     // del
-            case 0x0C0223: return "Mute";     // mute
-            case 0x0C00EA: return "VolDown";  // vol down
-            case 0x0C00E9: return "VolUp";    // vol up
-            default: return "None";
+            case 0x0C0042: return "Up";
+            case 0x0C0043: return "Down";
+            case 0x0C0044: return "Left";
+            case 0x0C0045: return "Right";
+            case 0x0C0041: return "Accept";
+            case 0x090001: return "Accept";
+            case 0x0C0224: return "Back";
+            case 0x07002A: return "Back";     // also erases in text fields
+            case 0x0C0223: return "Home";
+            case 0x070065: return "Menu";
+            case 0x0C00E2: return "Mute";
+            case 0x0C00E9: return "VolUp";
+            case 0x0C00EA: return "VolDown";
+            case 0x010081: return "Power";
+            default: return "None";           // Mic, unknown
         }
     }
 }

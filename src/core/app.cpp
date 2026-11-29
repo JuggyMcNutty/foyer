@@ -20,6 +20,7 @@
 #include "../render/logger.hpp"
 #include "../render/util.hpp"
 #include "../screens/shell.hpp"
+#include "../screens/kit.hpp"
 #include "../screens/quick_panel.hpp"
 #include "../screens/settings.hpp"
 #include "../ui/engine/focus.hpp"
@@ -204,6 +205,11 @@ App::App(const Options &o): opt_(o)
 #ifdef FOYER_EVDEV
     if (!opt_.overlay && opt_.screenshot.empty()) {
         evdev_ = std::make_unique<EvdevGlobal>();
+        if (settings_.airmouse.enabled) {
+            // The air mouse reader owns its nodes (incl. their Home/Vol keys).
+            std::string match = settings_.airmouse.match;
+            evdev_->set_skip([match](const std::string &node) { return Airmouse::matches(node, match, nullptr); });
+        }
         evdev_->set_callback([](Action a) {
             SDL_Event e{};
             e.type = evt_global();
@@ -216,14 +222,15 @@ App::App(const Options &o): opt_(o)
         // Air mouse (main instance AND the quick-panel overlay: the overlay's
         // window is focused while it is open, but MSC_SCAN never reaches it via
         // the compositor, so it reads the buttons itself).
-        airmouse_ = std::make_unique<Airmouse>([](int code, bool pressed) {
+        airmouse_ = std::make_unique<Airmouse>([](int code, int edge) {
             SDL_Event e{};
             e.type = evt_airmouse();
             e.user.data1 = (void*) (intptr_t) code;
-            e.user.data2 = (void*) (intptr_t) (int) (pressed ? 1 : 0);
+            e.user.data2 = (void*) (intptr_t) edge;
             SDL_PushEvent(&e);
         });
         airmouse_->set_match(settings_.airmouse.match);
+        update_air_grab();
         airmouse_->start();
     }
 #endif
@@ -549,6 +556,21 @@ void App::open_quick_panel()
     overlay_proc_ = Process::spawn(cmd);
 }
 
+void App::open_power_menu()
+{
+    if (engine_->depth() && engine_->top() == power_sheet_) return;   // already open
+    auto sheet = std::make_unique<ChoiceSheet>(*this, "Power", std::vector<std::string>{"Sleep", "Restart", "Shut down"}, 0,
+        [this](int i) {
+            power_sheet_ = nullptr;
+            if (i == 0) { execute(":sleep"); return; }
+            std::string title = i == 1 ? "Restart" : "Shut down", cmd = i == 1 ? ":restart" : ":shutdown";
+            engine_->push(std::make_unique<ConfirmDialog>(*this, title + "?", "", title, "Cancel",
+                [this, cmd](bool yes) { if (yes) execute(cmd); }));
+        });
+    power_sheet_ = sheet.get();
+    engine_->push(std::move(sheet));
+}
+
 // ---- status ----------------------------------------------------------------
 void App::refresh_status()
 {
@@ -627,10 +649,33 @@ Action App::resolve_air_action(int code) const
     return parse_action(it != s.keys.end() ? it->second : airmouse_default_action(code));
 }
 
-void App::on_airmouse(int code, bool pressed)
+// Who owns the air mouse buttons right now. While Foyer (launcher or the
+// quick-panel overlay) is in front, the button nodes are grabbed so the remap
+// is the only path (no double dispatch via SDL keys). While an app runs they
+// are released so the app gets the real keys. The Power node stays grabbed
+// whenever the air mouse is enabled, so the remote can never power the box
+// off directly (acpid); Power opens the power options instead.
+void App::update_air_grab()
 {
-    if (air_pending_.size() < 32) air_pending_.push_back({code, pressed});
-    if (!pressed) return;
+    if (!airmouse_) return;
+    bool on = settings_.airmouse.enabled;
+    bool front = opt_.overlay || (!app_proc_.alive() && !overlay_proc_.alive());
+    bool system = on && (opt_.overlay || !overlay_proc_.alive());
+    airmouse_->set_grab(on && front, system);
+}
+
+void App::on_airmouse(int code, int edge)
+{
+    if (edge != Airmouse::Repeat && air_pending_.size() < 32)
+        air_pending_.push_back({code, edge == Airmouse::Press});
+    if (edge == Airmouse::Release) return;
+    if (edge == Airmouse::Repeat) {
+        // held D-pad: repeat navigation inside Foyer only
+        if (!settings_.airmouse.enabled || (!opt_.overlay && (app_proc_.alive() || overlay_proc_.alive()))) return;
+        Action a = resolve_air_action(code);
+        if (a == Action::Up || a == Action::Down || a == Action::Left || a == Action::Right) dispatch(a);
+        return;
+    }
     if (opt_.overlay) {
         // Quick panel is focused: full UI handling in this instance.
         if (settings_.airmouse.enabled) {
@@ -645,7 +690,7 @@ void App::on_airmouse(int code, bool pressed)
     if (a == Action::None) return;
     if (app_proc_.alive()) {
         // App has focus: only launcher globals travel through.
-        if (a == Action::Home || a == Action::Menu) open_quick_panel();
+        if (a == Action::Home || a == Action::Menu || a == Action::Power) open_quick_panel();
         else if (a == Action::VolUp || a == Action::VolDown || a == Action::Mute) on_global(a);
         return;
     }
@@ -688,6 +733,7 @@ void App::dispatch(Action a)
             if (auto *shell = dynamic_cast<Shell*>(engine_->top())) shell->show_tab(layout_.tabs.front().id);
             break;
         case Action::Menu: open_quick_panel(); break;
+        case Action::Power: open_power_menu(); break;
         case Action::Back: if (opt_.overlay) quit_ = true; break;
         case Action::VolUp: case Action::VolDown: case Action::Mute: on_global(a); break;
         default: break;
@@ -773,7 +819,7 @@ void App::handle(SDL_Event &e)
                 if (app_proc_.alive() && !overlay_proc_.alive()) on_global((Action) (int) (intptr_t) e.user.data1);
             }
             else if (e.type == evt_airmouse()) {
-                on_airmouse((int) (intptr_t) e.user.data1, (bool) (intptr_t) e.user.data2);
+                on_airmouse((int) (intptr_t) e.user.data1, (int) (intptr_t) e.user.data2);
             }
             break;
     }
@@ -835,6 +881,9 @@ int App::run()
         while (SDL_PollEvent(&e)) handle(e);
 
         poll_app();
+#ifdef FOYER_EVDEV
+        update_air_grab();
+#endif
         Uint64 now = SDL_GetTicks();
         if (now - last_status_ > 5000 && !app_fg) refresh_status();
         if (settings_.screensaver && !app_fg && !screensaver_ &&

@@ -8,6 +8,8 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/epoll.h>
+#include <sys/ioctl.h>
+#include <linux/input.h>
 #include <sys/inotify.h>
 #include <time.h>
 #include <filesystem>
@@ -109,7 +111,7 @@ namespace Foyer {
             if (to_lower(usb).find(to_lower(match)) != std::string::npos) return true;
         }
         // Fallback: evdev name (some devices report one)
-        fs::path np = fs::path("/sys/class/input") / node / "name";
+        fs::path np = fs::path("/sys/class/input") / node / "device" / "name";
         std::string evname = read_sysfs_file(np);
         if (name && usb.empty()) *name = evname;
         return !evname.empty() && to_lower(evname).find(to_lower(match)) != std::string::npos;
@@ -129,18 +131,83 @@ namespace Foyer {
             thread_.join();
     }
 
+    void Airmouse::set_grab(bool buttons, bool system)
+    {
+        grab_buttons_ = buttons;
+        grab_system_ = system;
+    }
+
+    static bool test_bit(const unsigned long *bits, int b)
+    {
+        const int w = 8 * sizeof(long);
+        return bits[b / w] & (1ul << (b % w));
+    }
+
+    // A node whose only keys are KEY_POWER / KEY_SLEEP / KEY_WAKEUP (the HID
+    // System Control collection). Grabbing it keeps acpid/logind from acting
+    // on the remote's Power button.
+    static bool is_system_node(int fd)
+    {
+        unsigned long keys[(KEY_MAX + 8 * sizeof(long)) / (8 * sizeof(long))] = {};
+        if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof keys), keys) < 0) return false;
+        bool any = false;
+        for (int k = 1; k <= KEY_MAX; k++) {
+            if (!test_bit(keys, k)) continue;
+            if (k != KEY_POWER && k != KEY_SLEEP && k != KEY_WAKEUP) return false;
+            any = true;
+        }
+        return any;
+    }
+
+    // Pointer nodes (REL_X) are never grabbed: motion goes to the compositor.
+    static bool is_pointer_node(int fd)
+    {
+        unsigned long rel[(REL_MAX + 8 * sizeof(long)) / (8 * sizeof(long))] = {};
+        if (ioctl(fd, EVIOCGBIT(EV_REL, sizeof rel), rel) < 0) return false;
+        return test_bit(rel, REL_X);
+    }
+
     void Airmouse::thread_loop()
     {
+        struct Node {
+            std::string name;
+            bool pointer = false, system = false, grabbed = false, grab_warned = false;
+            int msc = -1;        // MSC_SCAN code of the report being assembled
+            int key = -1;        // EV_KEY value (0/1/2) in that report, -1 = none
+        };
         int epfd = epoll_create1(EPOLL_CLOEXEC);
-        std::map<std::string, int> open_fds;   // node -> fd
-        std::map<int, std::pair<bool, uint64_t>> held;   // msc code -> (pressed, t)
+        std::map<int, Node> nodes;                       // fd -> node
+        std::map<int, std::pair<bool, uint64_t>> held;   // msc-only code -> (pressed, t)
+        std::map<int, std::pair<bool, uint64_t>> kheld;  // key-backed code -> (pressed, t)
+        std::map<int, uint64_t> next_rep;                // key-backed code -> next repeat (0 = arm)
+        bool grab_b = false, grab_s = false;
+        auto want_for = [&](const Node &nd) { return nd.system ? grab_s : grab_b; };
         auto now_us = []() -> uint64_t {
             struct timespec ts{};
             clock_gettime(CLOCK_MONOTONIC, &ts);
             return (uint64_t) ts.tv_sec * 1000000ull + ts.tv_nsec / 1000ull;
         };
+        auto apply_grab = [&](int fd, Node &nd, bool on) {
+            if (nd.pointer || nd.grabbed == on) return;
+            if (ioctl(fd, EVIOCGRAB, on ? 1 : 0) == 0) { nd.grabbed = on; nd.grab_warned = false; }
+            else if (on && !nd.grab_warned) {
+                nd.grab_warned = true;
+                Foyer::logger::warn("airmouse: cannot grab {} yet: {}", nd.name, strerror(errno));
+            }
+        };
+        auto update_conn = [&] {
+            connected_ = !nodes.empty();
+            if (nodes.empty()) { std::lock_guard l(name_mu_); devname_.clear(); }
+        };
+        auto remove_fd = [&](int fd) {
+            epoll_ctl(epfd, EPOLL_CTL_DEL, fd, nullptr);
+            close(fd);
+            nodes.erase(fd);
+            update_conn();
+        };
         auto add = [&](const std::string &name) {
-            if (name.rfind("event", 0) != 0 || open_fds.count(name)) return;
+            if (name.rfind("event", 0) != 0) return;
+            for (auto &kv : nodes) if (kv.second.name == name) return;
             std::string path = "/dev/input/" + name;
             int fd = -1;
             for (int i = 0; i < 20 && fd < 0; i++) {
@@ -157,25 +224,23 @@ namespace Foyer {
             ev.events = EPOLLIN;
             ev.data.fd = fd;
             if (epoll_ctl(epfd, EPOLL_CTL_ADD, fd, &ev) != 0) { close(fd); return; }
-            open_fds[name] = fd;
+            Node nd;
+            nd.name = name;
+            nd.pointer = is_pointer_node(fd);
+            nd.system = is_system_node(fd);
+            auto &ref = nodes[fd] = nd;
+            apply_grab(fd, ref, want_for(ref));
             {
                 std::lock_guard l(name_mu_);
                 devname_ = n;
             }
             connected_ = true;
-            Foyer::logger::info("airmouse: matched {} ({})", name, n);
+            Foyer::logger::info("airmouse: matched {} ({}{})", name, n,
+                                ref.pointer ? ", pointer" : ref.system ? ", system" : "");
         };
         auto drop = [&](const std::string &name) {
-            auto it = open_fds.find(name);
-            if (it == open_fds.end()) return;
-            epoll_ctl(epfd, EPOLL_CTL_DEL, it->second, nullptr);
-            close(it->second);
-            open_fds.erase(it);
-            if (open_fds.empty()) {
-                connected_ = false;
-                std::lock_guard l(name_mu_);
-                devname_.clear();
-            }
+            for (auto &kv : nodes)
+                if (kv.second.name == name) { remove_fd(kv.first); return; }
         };
         if (DIR *dir = opendir("/dev/input")) {
             while (struct dirent *ent = readdir(dir)) add(ent->d_name);
@@ -189,20 +254,66 @@ namespace Foyer {
             ev.data.fd = ino;
             epoll_ctl(epfd, EPOLL_CTL_ADD, ino, &ev);
         }
-        if (open_fds.empty())
+        if (nodes.empty())
             Foyer::logger::info("airmouse: no matching device (match '{}')", match_);
 
+        // One finished input report: an MSC_SCAN usage, usually followed by
+        // the kernel's EV_KEY translation whose value gives the real edge.
+        auto report = [&](Node &nd, uint64_t now) {
+            int code = nd.msc, key = nd.key;
+            nd.msc = nd.key = -1;
+            if (code < 0 || !cb_) return;
+            if (key < 0) {                        // usage the kernel doesn't map
+                int edge = step(code, now, held);
+                if (edge != 0) cb_(code, edge > 0 ? Press : Release);
+                return;
+            }
+            auto &h = kheld[code];
+            if (key == 1) {
+                if (h.first && now - h.second < DEDUP_US) return;   // mirrored node
+                h = {true, now};
+                next_rep[code] = 0;
+                cb_(code, Press);
+            } else if (key == 0) {
+                if (!h.first) return;
+                h = {false, now};
+                cb_(code, Release);
+            }
+        };
+
         struct epoll_event events[16];
-        uint64_t last_sweep = 0;
-        std::map<int, uint64_t> key_last;   // EV_KEY press dedup (per code)
+        uint64_t last_sweep = 0, last_retry = 0;
+        std::map<int, uint64_t> key_last;   // plain EV_KEY press dedup (per code)
         while (running_) {
-            int n = epoll_wait(epfd, events, 16, 200);
+            if (grab_buttons_.load() != grab_b || grab_system_.load() != grab_s) {
+                grab_b = grab_buttons_.load();
+                grab_s = grab_system_.load();
+                for (auto &[fd, nd] : nodes) apply_grab(fd, nd, want_for(nd));
+                Foyer::logger::info("airmouse: grab buttons={} system={}", grab_b, grab_s);
+            }
+            if (now_us() - last_retry > 250000) {
+                // A grab can fail with EBUSY while the other Foyer instance
+                // (launcher <-> quick-panel overlay) still holds the node.
+                last_retry = now_us();
+                for (auto &[fd, nd] : nodes) if (!nd.pointer && want_for(nd) != nd.grabbed) apply_grab(fd, nd, want_for(nd));
+            }
+            bool any_held = false;
+            for (auto &kv : kheld) any_held |= kv.second.first;
+            int n = epoll_wait(epfd, events, 16, any_held ? 20 : 100);
             uint64_t now = now_us();
+            // Synthesised autorepeat for held key-backed buttons (the consumer
+            // node has no EV_REP); App only honours it for the D-pad actions.
+            for (auto &[c, h] : kheld) {
+                if (!h.first) continue;
+                auto &t = next_rep[c];
+                if (t == 0) t = now + REPEAT_DELAY_US;
+                if (now >= t) { t = now + REPEAT_RATE_US; if (cb_) cb_(c, Repeat); }
+            }
             if (now - last_sweep > 1000) {
                 last_sweep = now;
                 std::vector<int> rel;
-                sweep(held, now, 500000, &rel);   // now is µs: release a stuck press after 500 ms
-                for (int code : rel) if (cb_) cb_(code, false);
+                sweep(held, now, 500000, &rel);   // MSC-only codes: release a stuck press after 500 ms
+                for (int code : rel) if (cb_) cb_(code, Release);
             }
             for (int i = 0; i < n; i++) {
                 int fd = events[i].data.fd;
@@ -220,38 +331,37 @@ namespace Foyer {
                     }
                     continue;
                 }
+                auto it = nodes.find(fd);
+                if (it == nodes.end()) continue;
+                Node &nd = it->second;
                 input_event e;
                 ssize_t r;
                 while ((r = read(fd, &e, sizeof(e))) == sizeof(e)) {
                     if (e.type == EV_MSC && e.code == MSC_SCAN) {
-                        int edge = step(e.value, now, held);
-                        if (edge != 0 && cb_) cb_(e.value, edge > 0);
+                        if (nd.msc >= 0) report(nd, now);   // two usages in one report
+                        nd.msc = e.value;
                     }
-                    else if (e.type == EV_KEY && e.value == 1 && e.code != 0) {
-                        // Some air mice send real keys; report press edges the
-                        // same way (releases are irrelevant for our actions).
-                        // The same key can arrive on several nodes: dedup.
-                        uint64_t &last = key_last[e.code];
-                        if (now - last > DEDUP_US) { last = now; if (cb_) cb_(e.code, true); }
-                    }
-                }
-                if (r < 0 && errno == ENODEV) {
-                    epoll_ctl(epfd, EPOLL_CTL_DEL, fd, nullptr);
-                    for (auto it = open_fds.begin(); it != open_fds.end(); ++it)
-                        if (it->second == fd) {
-                            open_fds.erase(it);
-                            if (open_fds.empty()) {
-                                connected_ = false;
-                                std::lock_guard l(name_mu_);
-                                devname_.clear();
-                            }
-                            break;
+                    else if (e.type == EV_KEY && e.code != 0) {
+                        if (nd.msc >= 0) { nd.key = e.value; continue; }
+                        // A key with no MSC_SCAN: kernel autorepeat (ignored, we
+                        // repeat ourselves below) or an air mouse that sends
+                        // real keys only (report press edges, deduped).
+                        if (e.value == 1) {
+                            uint64_t &last = key_last[e.code];
+                            if (now - last > DEDUP_US) { last = now; if (cb_) cb_(e.code, Press); }
                         }
-                    close(fd);
+                    }
+                    else if (e.type == EV_SYN && e.code == SYN_REPORT) {
+                        report(nd, now);
+                    }
                 }
+                if (r < 0 && errno == ENODEV) remove_fd(fd);
             }
         }
-        for (auto &[k, fd] : open_fds) close(fd);
+        for (auto &[fd, nd] : nodes) {
+            if (nd.grabbed) ioctl(fd, EVIOCGRAB, 0);
+            close(fd);
+        }
         if (ino >= 0) close(ino);
         close(epfd);
     }
