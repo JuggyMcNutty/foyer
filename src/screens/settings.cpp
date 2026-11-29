@@ -230,6 +230,29 @@ namespace Foyer {
                     "Every mode your TV or monitor reports (EDID)");
         render_ = row("Render resolution", "Native", [this] { pick_render(); }, "sliders",
                       "Render below output and upscale (faster on low-power boards)");
+        kit::section(&b, "HDR");
+        hdr_ = row("HDR", "--", [this] { pick_hdr(); }, "display",
+                   app_.hdr_active() ? "Active \xC2\xB7 changing it restarts the session"
+                                     : "Inactive \xC2\xB7 changing it restarts the session");
+        if (app_.hdr_active()) {
+            sdr_nits_ = row("SDR content brightness", "--", nullptr, "sliders",
+                            "Brightness of the interface and SDR apps \xC2\xB7 Left / Right");
+            sdr_nits_->on_adjust = [this](Action a) {
+                nits_ = std::clamp(nits_ + (a == Action::Right ? 10 : -10), 80, 1000);
+                apply_sdr_on_hdr();
+                return true;
+            };
+            sdr_gamut_ = row("SDR colour vibrancy", "--", nullptr, "palette",
+                             "0% accurate (BT.709) \xC2\xB7 100% stretched to the panel gamut");
+            sdr_gamut_->on_adjust = [this](Action a) {
+                if (gamut_ < 0) gamut_ = 100;   // gamescope default on wide-gamut panels
+                gamut_ = std::clamp(gamut_ + (a == Action::Right ? 5 : -5), 0, 100);
+                apply_sdr_on_hdr();
+                return true;
+            };
+            auto *reset = row("Reset SDR tuning", "", nullptr, "sliders", "Back to gamescope's defaults (203 nits)");
+            reset->on_activate = [this] { nits_ = 203; gamut_ = -1; apply_sdr_on_hdr(); };
+        }
         kit::section(&b, "Panel");
         panel_ = b.add<Node>();
         panel_->style.dir = Dir::Column;
@@ -277,6 +300,14 @@ namespace Foyer {
             else label = mode_label(current_);
             mode_->set_value(label.empty() ? "--" : label);
             render_->set_value(render_cur_ == "native" ? "Native" : render_cur_);
+        });
+        app_.jobs().run(ctl("display", "hdr/get"), [this](const JobResult &r) {
+            hdr_mode_ = kv(r.output, "mode");
+            if (hdr_mode_.empty()) hdr_mode_ = "auto";
+            std::string n = kv(r.output, "nits"), g = kv(r.output, "gamut");
+            nits_ = n.empty() ? 203 : std::clamp(std::atoi(n.c_str()), 80, 1000);
+            gamut_ = g.empty() ? -1 : std::clamp(std::atoi(g.c_str()), 0, 100);
+            show_hdr_values();
         });
         app_.jobs().run(ctl("display", "modes"), [this](const JobResult &r) {
             report_ = parse_display_report(r.output);
@@ -349,6 +380,41 @@ namespace Foyer {
             app_.jobs().run(ctl("display", "mode/set", {v}), [this](const JobResult &res) {
                 if (!res.ok) app_.toast("Could not change resolution: " + res.output, true);
                 else app_.toast("Switching resolution\xE2\x80\xA6 You'll be asked to keep it.");
+            });
+        }));
+    }
+
+    void DisplayPage::show_hdr_values()
+    {
+        hdr_->set_value(hdr_mode_ == "on" ? "On" : hdr_mode_ == "off" ? "Off" : "Automatic");
+        if (sdr_nits_) sdr_nits_->set_value(std::to_string(nits_) + " nits");
+        if (sdr_gamut_) sdr_gamut_->set_value(gamut_ < 0 ? "Default" : std::to_string(gamut_) + "%");
+    }
+
+    // Live like Steam's sliders: gamescope root properties, then persist to
+    // session.conf so the next session starts with the same values.
+    void DisplayPage::apply_sdr_on_hdr()
+    {
+        show_hdr_values();
+        app_.play_click();
+        if (!app_.set_sdr_on_hdr((float) nits_, gamut_ < 0 ? -1.f : gamut_ / 100.f))
+            app_.toast("Could not reach gamescope", true);
+        std::vector<std::string> args{std::to_string(nits_)};
+        if (gamut_ >= 0) args.push_back(std::to_string(gamut_));
+        app_.jobs().run(ctl("display", "hdr/set", args), [this](const JobResult &res) {
+            if (!res.ok) app_.toast("Could not save HDR settings", true);
+        });
+    }
+
+    void DisplayPage::pick_hdr()
+    {
+        std::vector<std::string> opts{"Automatic \xE2\x80\x94 when the display reports HDR", "On", "Off (SDR)"},
+                                 vals{"auto", "on", "off"};
+        int sel = hdr_mode_ == "on" ? 1 : hdr_mode_ == "off" ? 2 : 0;
+        app_.ui().push(std::make_unique<ChoiceSheet>(app_, "HDR", opts, sel, [this, vals](int i) {
+            if (vals[i] == hdr_mode_) return;
+            app_.jobs().run(ctl("display", "hdr/mode", {vals[i]}), [this](const JobResult &res) {
+                app_.toast(res.ok ? "Restarting the session\xE2\x80\xA6" : "Could not change HDR mode", !res.ok);
             });
         }));
     }

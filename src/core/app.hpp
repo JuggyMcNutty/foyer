@@ -69,6 +69,12 @@ namespace Foyer {
         const std::string& theme_dir() const { return theme_dir_; }
         bool is_overlay() const { return opt_.overlay; }
 
+        // HDR session (session.sh exports FOYER_HDR=1 with gamescope --hdr-enabled)
+        bool hdr_active() const;
+        // Live SDR-on-HDR tuning (gamescope root properties, like Steam's HDR
+        // sliders): SDR white in nits, SDR gamut wideness 0..1 (<0 = default).
+        bool set_sdr_on_hdr(float nits, float gamut);
+
         // persistence (write + apply)
         void save_settings();
         void save_layout();

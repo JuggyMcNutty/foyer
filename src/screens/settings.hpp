@@ -42,9 +42,16 @@ namespace Foyer {
         ui::Node *panel_ = nullptr;   // "Panel" info rows (filled by refresh)
         DisplayReport report_;
         std::string current_ = "", render_cur_ = "native";
+        // HDR: mode (session restart) + live SDR-on-HDR sliders
+        kit::RowButton *hdr_ = nullptr, *sdr_nits_ = nullptr, *sdr_gamut_ = nullptr;
+        std::string hdr_mode_ = "auto";
+        int nits_ = 203, gamut_ = -1;   // gamut % (-1 = gamescope default)
         void refresh();
         void pick_mode();
         void pick_render();
+        void pick_hdr();
+        void apply_sdr_on_hdr();
+        void show_hdr_values();
         void fill_panel();
     };
 

@@ -4,6 +4,8 @@
 #include <cmath>
 #include <filesystem>
 #include <csignal>
+#include <cstring>
+#include <initializer_list>
 #include <dlfcn.h>
 
 #include <SDL3_image/SDL_image.h>
@@ -122,6 +124,36 @@ namespace Foyer {
         flush(dpy);
         return true;
     }
+
+    // Set float-valued CARDINAL properties on the X root window (gamescope's
+    // live color-management knobs, the same ones Steam's HDR sliders use).
+    static bool set_root_float_props(SDL_Window *w, std::initializer_list<std::pair<const char*, float>> kv)
+    {
+        if (!w) return false;
+        SDL_PropertiesID props = SDL_GetWindowProperties(w);
+        void *dpy = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr);
+        if (!dpy) return false;
+        static void *x11 = dlopen("libX11.so.6", RTLD_NOW | RTLD_LOCAL);
+        if (!x11) return false;
+        using InternAtom = unsigned long (*)(void*, const char*, int);
+        using ChangeProperty = int (*)(void*, unsigned long, unsigned long, unsigned long, int, int, const unsigned char*, int);
+        using RootWindow = unsigned long (*)(void*);
+        using Flush = int (*)(void*);
+        auto intern = (InternAtom) dlsym(x11, "XInternAtom");
+        auto change = (ChangeProperty) dlsym(x11, "XChangeProperty");
+        auto root_of = (RootWindow) dlsym(x11, "XDefaultRootWindow");
+        auto flush = (Flush) dlsym(x11, "XFlush");
+        if (!intern || !change || !root_of || !flush) return false;
+        const unsigned long XA_CARDINAL = 6;
+        unsigned long root = root_of(dpy);
+        for (auto &[name, f] : kv) {
+            uint32_t bits; std::memcpy(&bits, &f, sizeof bits);   // gamescope bit_casts to float
+            unsigned long v = bits;                               // format-32 data is passed as longs
+            change(dpy, root, intern(dpy, name, 0), XA_CARDINAL, 32, 0 /*Replace*/, (const unsigned char*) &v, 1);
+        }
+        flush(dpy);
+        return true;
+    }
 }
 
 using namespace Foyer;
@@ -223,6 +255,19 @@ App::~App()
     if (window_) SDL_DestroyWindow(window_);
     TTF_Quit();
     SDL_Quit();
+}
+
+bool App::hdr_active() const
+{
+    const char *e = getenv("FOYER_HDR");
+    return e && std::string(e) == "1" && opt_.screenshot.empty();
+}
+
+bool App::set_sdr_on_hdr(float nits, float gamut)
+{
+    if (!hdr_active()) return false;
+    return set_root_float_props(window_, {{"GAMESCOPE_SDR_ON_HDR_CONTENT_BRIGHTNESS", nits},
+                                          {"GAMESCOPE_COLOR_SDR_GAMUT_WIDENESS", gamut}});
 }
 
 void App::init_video()
