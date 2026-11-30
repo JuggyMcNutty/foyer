@@ -131,10 +131,11 @@ namespace Foyer {
             thread_.join();
     }
 
-    void Airmouse::set_grab(bool buttons, bool system)
+    void Airmouse::set_grab(bool buttons, bool system, bool pointer)
     {
         grab_buttons_ = buttons;
         grab_system_ = system;
+        grab_pointer_ = pointer;
     }
 
     static bool test_bit(const unsigned long *bits, int b)
@@ -172,6 +173,7 @@ namespace Foyer {
         struct Node {
             std::string name;
             bool pointer = false, system = false, grabbed = false, grab_warned = false;
+            bool moved = false;  // REL forwarded since the last SYN
             int msc = -1;        // MSC_SCAN code of the report being assembled
             int key = -1;        // EV_KEY value (0/1/2) in that report, -1 = none
         };
@@ -180,15 +182,15 @@ namespace Foyer {
         std::map<int, std::pair<bool, uint64_t>> held;   // msc-only code -> (pressed, t)
         std::map<int, std::pair<bool, uint64_t>> kheld;  // key-backed code -> (pressed, t)
         std::map<int, uint64_t> next_rep;                // key-backed code -> next repeat (0 = arm)
-        bool grab_b = false, grab_s = false;
-        auto want_for = [&](const Node &nd) { return nd.system ? grab_s : grab_b; };
+        bool grab_b = false, grab_s = false, grab_p = false;
+        auto want_for = [&](const Node &nd) { return nd.system ? grab_s : nd.pointer ? grab_p : grab_b; };
         auto now_us = []() -> uint64_t {
             struct timespec ts{};
             clock_gettime(CLOCK_MONOTONIC, &ts);
             return (uint64_t) ts.tv_sec * 1000000ull + ts.tv_nsec / 1000ull;
         };
         auto apply_grab = [&](int fd, Node &nd, bool on) {
-            if (nd.pointer || nd.grabbed == on) return;
+            if (nd.grabbed == on) return;
             if (ioctl(fd, EVIOCGRAB, on ? 1 : 0) == 0) { nd.grabbed = on; nd.grab_warned = false; }
             else if (on && !nd.grab_warned) {
                 nd.grab_warned = true;
@@ -285,17 +287,18 @@ namespace Foyer {
         uint64_t last_sweep = 0, last_retry = 0;
         std::map<int, uint64_t> key_last;   // plain EV_KEY press dedup (per code)
         while (running_) {
-            if (grab_buttons_.load() != grab_b || grab_system_.load() != grab_s) {
+            if (grab_buttons_.load() != grab_b || grab_system_.load() != grab_s || grab_pointer_.load() != grab_p) {
                 grab_b = grab_buttons_.load();
                 grab_s = grab_system_.load();
+                grab_p = grab_pointer_.load();
                 for (auto &[fd, nd] : nodes) apply_grab(fd, nd, want_for(nd));
-                Foyer::logger::info("airmouse: grab buttons={} system={}", grab_b, grab_s);
+                Foyer::logger::info("airmouse: grab buttons={} system={} pointer={}", grab_b, grab_s, grab_p);
             }
             if (now_us() - last_retry > 250000) {
                 // A grab can fail with EBUSY while the other Foyer instance
                 // (launcher <-> quick-panel overlay) still holds the node.
                 last_retry = now_us();
-                for (auto &[fd, nd] : nodes) if (!nd.pointer && want_for(nd) != nd.grabbed) apply_grab(fd, nd, want_for(nd));
+                for (auto &[fd, nd] : nodes) if (want_for(nd) != nd.grabbed) apply_grab(fd, nd, want_for(nd));
             }
             bool any_held = false;
             for (auto &kv : kheld) any_held |= kv.second.first;
@@ -353,6 +356,15 @@ namespace Foyer {
                     }
                     else if (e.type == EV_SYN && e.code == SYN_REPORT) {
                         report(nd, now);
+                        if (nd.pointer && nd.moved) {
+                            nd.moved = false;
+                            if (motion_cb_ && forward_motion_) motion_cb_(EV_SYN, SYN_REPORT, 0);
+                        }
+                    }
+                    else if (e.type == EV_REL && nd.pointer) {
+                        // Grabbed pointer node: motion/wheel only reach the
+                        // compositor through Foyer's virtual pointer.
+                        if (motion_cb_ && forward_motion_) { motion_cb_(EV_REL, e.code, e.value); nd.moved = true; }
                     }
                 }
                 if (r < 0 && errno == ENODEV) remove_fd(fd);

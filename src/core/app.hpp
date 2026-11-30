@@ -20,6 +20,7 @@
 #ifdef FOYER_EVDEV
 #include "../input/evdev_global.hpp"
 #include "../input/airmouse.hpp"
+#include "../input/uinput_proxy.hpp"
 #endif
 #ifdef FOYER_CEC
 #include "../input/cec.hpp"
@@ -137,6 +138,9 @@ namespace Foyer {
 #ifdef FOYER_EVDEV
         std::unique_ptr<EvdevGlobal> evdev_;
         std::unique_ptr<Airmouse> airmouse_;
+        std::unique_ptr<UinputProxy> proxy_;   // main instance: remote -> apps
+        std::map<int, int> proxy_held_;        // remote code -> key held down in the app
+        void proxy_release_all();
         std::vector<AirActivity> air_pending_;
         void on_airmouse(int code, int edge);
         void update_air_grab();

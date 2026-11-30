@@ -230,6 +230,17 @@ App::App(const Options &o): opt_(o)
             SDL_PushEvent(&e);
         });
         airmouse_->set_match(settings_.airmouse.match);
+        if (!opt_.overlay) {
+            // Virtual keyboard/pointer for the apps Foyer launches (created up
+            // front so the compositor has picked them up before an app starts).
+            proxy_ = std::make_unique<UinputProxy>();
+            if (proxy_->open()) {
+                UinputProxy *px = proxy_.get();
+                airmouse_->set_motion([px](int type, int code, int value) { px->mouse(type, code, value); });
+            } else {
+                proxy_.reset();
+            }
+        }
         update_air_grab();
         airmouse_->start();
     }
@@ -248,7 +259,8 @@ App::~App()
 {
 #ifdef FOYER_EVDEV
     evdev_.reset();
-    airmouse_.reset();
+    airmouse_.reset();   // stops the reader thread (it calls into proxy_)
+    proxy_.reset();
 #endif
     if (jobs_) jobs_->stop();
     engine_.reset();   // layers first (they may reference the window)
@@ -649,26 +661,53 @@ Action App::resolve_air_action(int code) const
     return parse_action(it != s.keys.end() ? it->second : airmouse_default_action(code));
 }
 
-// Who owns the air mouse buttons right now. While Foyer (launcher or the
-// quick-panel overlay) is in front, the button nodes are grabbed so the remap
-// is the only path (no double dispatch via SDL keys). While an app runs they
-// are released so the app gets the real keys. The Power node stays grabbed
-// whenever the air mouse is enabled, so the remote can never power the box
-// off directly (acpid); Power opens the power options instead.
+// Who owns the air mouse right now. Foyer always holds the remote's nodes
+// (EVIOCGRAB) so the remap is the only path:
+//  - launcher in front: the buttons drive Foyer's UI.
+//  - an app runs: the buttons are re-sent to the app as plain keys through
+//    the uinput proxy (UinputProxy::key_for: OK = Enter, Back = Esc, D-pad =
+//    arrows); Home/Menu/Power open the quick panel, volume stays global. The
+//    pointer node (motion + the OK button, a BTN_LEFT) is grabbed too, and
+//    motion is forwarded only when Settings -> Air mouse -> Pointer is on.
+//  - quick panel overlay open: this instance lets go of everything so the
+//    overlay process can grab the nodes itself.
+// Without a working proxy, the button nodes are released while an app runs
+// (the app gets the raw keys, as before). Power never reaches acpid.
 void App::update_air_grab()
 {
     if (!airmouse_) return;
     bool on = settings_.airmouse.enabled;
-    bool front = opt_.overlay || (!app_proc_.alive() && !overlay_proc_.alive());
-    bool system = on && (opt_.overlay || !overlay_proc_.alive());
-    airmouse_->set_grab(on && front, system);
+    bool app = !opt_.overlay && app_proc_.alive();
+    bool yield = !opt_.overlay && overlay_proc_.alive();   // the overlay instance owns the remote
+    bool proxied = app && !yield && proxy_ && on;
+    bool buttons = on && !yield && (!app || proxied);
+    bool system = on && !yield;
+    // In Foyer's own UI the pointer node stays shared when Pointer is on
+    // (SDL drives hover/wheel); otherwise it is held so a stray OK click
+    // (BTN_LEFT) can't reach anything.
+    bool pointer = on && !yield && (proxied || !settings_.airmouse.pointer);
+    airmouse_->set_grab(buttons, system, pointer);
+    airmouse_->set_forward_motion(proxied && settings_.airmouse.pointer);
+    if (!proxied) proxy_release_all();
+}
+
+void App::proxy_release_all()
+{
+    if (proxy_) for (auto &[code, key] : proxy_held_) proxy_->key(key, false);
+    proxy_held_.clear();
 }
 
 void App::on_airmouse(int code, int edge)
 {
     if (edge != Airmouse::Repeat && air_pending_.size() < 32)
         air_pending_.push_back({code, edge == Airmouse::Press});
-    if (edge == Airmouse::Release) return;
+    if (edge == Airmouse::Release) {
+        if (auto it = proxy_held_.find(code); it != proxy_held_.end()) {
+            if (proxy_) proxy_->key(it->second, false);
+            proxy_held_.erase(it);
+        }
+        return;
+    }
     if (edge == Airmouse::Repeat) {
         // held D-pad: repeat navigation inside Foyer only
         if (!settings_.airmouse.enabled || (!opt_.overlay && (app_proc_.alive() || overlay_proc_.alive()))) return;
@@ -689,9 +728,15 @@ void App::on_airmouse(int code, int edge)
     Action a = resolve_air_action(code);
     if (a == Action::None) return;
     if (app_proc_.alive()) {
-        // App has focus: only launcher globals travel through.
+        // App has focus: launcher globals stay with Foyer, the rest goes to
+        // the app as one plain key (held until the button is released, so the
+        // app's own key repeat applies).
         if (a == Action::Home || a == Action::Menu || a == Action::Power) open_quick_panel();
         else if (a == Action::VolUp || a == Action::VolDown || a == Action::Mute) on_global(a);
+        else if (int key = UinputProxy::key_for(a); key && proxy_ && !proxy_held_.count(code)) {
+            proxy_->key(key, true);
+            proxy_held_[code] = key;
+        }
         return;
     }
     dispatch(a);

@@ -39,7 +39,14 @@ namespace Foyer {
         // consumer nodes, `system` = the Power/Sleep node (keeps acpid from
         // powering off). Pointer nodes are never grabbed. Applied
         // asynchronously by the reader thread.
-        void set_grab(bool buttons, bool system);
+        // `pointer` = the mouse node (motion, wheel, and the OK button, which is
+        // BTN_LEFT). Grab it only when motion is re-sent through set_motion().
+        void set_grab(bool buttons, bool system, bool pointer = false);
+        // Raw EV_REL/EV_SYN from the pointer node, called on the reader
+        // thread while forwarding is on. Set before start().
+        using MotionCallback = std::function<void(int type, int code, int value)>;
+        void set_motion(MotionCallback cb) { motion_cb_ = std::move(cb); }
+        void set_forward_motion(bool on) { forward_motion_ = on; }
 
         bool connected() const { return connected_.load(); }
         std::string device_name() const;
@@ -72,7 +79,9 @@ namespace Foyer {
         std::thread thread_;
         std::atomic<bool> running_{false};
         std::atomic<bool> connected_{false};
-        std::atomic<bool> grab_buttons_{false}, grab_system_{false};
+        std::atomic<bool> grab_buttons_{false}, grab_system_{false}, grab_pointer_{false};
+        std::atomic<bool> forward_motion_{false};
+        MotionCallback motion_cb_;
         std::string match_ = "XING WEI";
         mutable std::mutex name_mu_;
         std::string devname_;    // guarded by name_mu_

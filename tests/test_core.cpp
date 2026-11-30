@@ -11,6 +11,7 @@
 #include "../src/input/action.hpp"
 #include "../src/input/action_mapper.hpp"
 #include "../src/input/airmouse.hpp"
+#include "../src/input/uinput_proxy.hpp"
 #include "../src/platform/process.hpp"
 
 using namespace Foyer;
@@ -466,6 +467,19 @@ TEST_CASE("default keymap from the XING WEI capture") {
     CHECK(airmouse_default_label(0xC00000) == "Button");    // unknown
     CHECK(parse_action(airmouse_default_action(0x0C00E9)) == Action::VolUp);
     CHECK(parse_action(airmouse_default_action(0x010081)) == Action::Power);
+}
+
+TEST_CASE("remote proxy: actions -> app keys") {
+    CHECK(UinputProxy::key_for(Action::Accept) == KEY_ENTER);
+    CHECK(UinputProxy::key_for(Action::Back) == KEY_ESC);
+    CHECK(UinputProxy::key_for(Action::Up) == KEY_UP);
+    CHECK(UinputProxy::key_for(Action::Right) == KEY_RIGHT);
+    CHECK(UinputProxy::key_for(Action::Home) == 0);    // Foyer: quick panel
+    CHECK(UinputProxy::key_for(Action::VolUp) == 0);   // Foyer: global volume
+    CHECK(UinputProxy::key_for(Action::Power) == 0);
+    // the remote's OK (left click) and Back reach apps as Enter / Esc
+    CHECK(UinputProxy::key_for(parse_action(airmouse_default_action(0x090001))) == KEY_ENTER);
+    CHECK(UinputProxy::key_for(parse_action(airmouse_default_action(0x0C0224))) == KEY_ESC);
 }
 
 TEST_CASE("MSC press/release pairing, cross-node dedup and sweep") {
