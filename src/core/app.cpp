@@ -182,6 +182,10 @@ App::App(const Options &o): opt_(o)
     (void) JobQueue::evt_done();
     jobs_ = std::make_unique<JobQueue>();
     load_data();
+    // Weather: load the last cached snapshot before the UI is built so the
+    // home-screen card paints immediately (refresh happens in run()).
+    weather_ = std::make_unique<WeatherService>(*jobs_);
+    weather_->load_cache();
     apply_appearance();
     if (settings_.sound && !opt_.screenshot.size()) {
         // Opening the audio device can block for a long time (or forever)
@@ -892,6 +896,7 @@ void App::handle(SDL_Event &e)
 int App::run()
 {
     refresh_status();
+    refresh_weather();
     if (!opt_.screenshot.empty()) {
         // Render until assets are decoded and animations settle, then save.
         Uint64 t0 = SDL_GetTicks();
@@ -950,6 +955,7 @@ int App::run()
 #endif
         Uint64 now = SDL_GetTicks();
         if (now - last_status_ > 5000 && !app_fg) refresh_status();
+        if (now - last_weather_ > 30 * 60 * 1000 && !app_fg) refresh_weather();
         if (settings_.screensaver && !app_fg && !screensaver_ &&
             now - last_input_ > (Uint64) settings_.screensaver_idle_s * 1000) { screensaver_ = true; ui::invalidate(); }
 
