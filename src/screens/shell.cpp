@@ -311,7 +311,6 @@ namespace Foyer {
 
     WeatherCard::WeatherCard(App &app, float width_dp): app_(app)
     {
-        focusable = true;
         style.w = Dim::dp(width_dp);
         style.shrink = 0.f;
         style.dir = Dir::Column;
@@ -450,17 +449,6 @@ namespace Foyer {
         invalidate_layout();
     }
 
-    bool WeatherCard::tick(Engine &e, float dt)
-    {
-        bool a = Box::tick(e, dt);
-        bool f = focused();
-        hl_.to(f ? 1.f : 0.f);
-        scale.to(f ? e.tokens().focus_scale : 1.f);
-        ty.to(f ? -6.f : 0.f);
-        a |= hl_.step(dt, 300.f);
-        return a;
-    }
-
     void WeatherCard::paint(Canvas &c, const SDL_FRect &r, float alpha)
     {
         (void) alpha;
@@ -468,27 +456,10 @@ namespace Foyer {
         const auto &m = engine_->metrics();
         const Tokens &t = engine_->tokens();
         float rad = m.dp(radius);
-        float h = hl_.get();
-        c.shadow({r.x, r.y + m.dp(10 + 8 * h), r.w, r.h}, rad, m.dp(18 + 22 * h),
-                 with_alpha(t.shadow, (Uint8) (t.shadow.a * (0.6f + 0.4f * h))));
-        if (h > 0.01f)
-            c.shadow({r.x, r.y + m.dp(6), r.w, r.h}, rad, m.dp(36), with_alpha(t.accent, (Uint8) (0x70 * h)));
+        c.shadow({r.x, r.y + m.dp(10), r.w, r.h}, rad, m.dp(18), with_alpha(t.shadow, (Uint8) (t.shadow.a * 0.6f)));
         c.rounded(r, rad, t.surface);
         c.gradient({r.x + rad * 0.3f, r.y + 1, r.w - rad * 0.6f, r.h * 0.45f},
-                   {255, 255, 255, (Uint8) (10 + 12 * h)}, {255, 255, 255, 0});
-    }
-
-    void WeatherCard::paint_over(Canvas &c, const SDL_FRect &r, float alpha)
-    {
-        (void) alpha;
-        if (!engine_) return;
-        float h = hl_.get();
-        if (h < 0.01f) return;
-        const auto &m = engine_->metrics();
-        const Tokens &t = engine_->tokens();
-        float gap = m.dp(5);
-        SDL_FRect ring{r.x - gap, r.y - gap, r.w + 2 * gap, r.h + 2 * gap};
-        c.border(ring, m.dp(radius) + gap, m.dp(t.focus_ring_width), with_alpha(t.focus_ring, (Uint8) (255 * h)));
+                   {255, 255, 255, 10}, {255, 255, 255, 0});
     }
 
     static float tile_width(const Tokens &t, TileSize s, Breakpoint bp)
@@ -512,24 +483,30 @@ namespace Foyer {
         bool wx = weather_wanted();
         weather_visible_ = wx;
         float wxw = tile_width(t, TileSize::Medium, e.metrics().breakpoint()) * 1.3f;
-        auto add_weather = [&](Node &parent) {
-            if (!wx || weather_card_) return;
-            weather_card_ = parent.add<WeatherCard>(app_, wxw);
-            weather_card_->set_snapshot(app_.weather().snapshot());
-            weather_card_->on_activate = [this] { open_settings_page(app_, "weather"); };
-        };
-        // hero text
+        // hero: title/sub bottom-left; weather panel parked top-right
         auto *hero = into.add<Node>();
-        hero->style.dir = Dir::Column;
+        hero->style.dir = Dir::Row;
         hero->style.pad = Edges{t.page_margin, compact ? 10.f : 34.f, t.page_margin, compact ? 10.f : 24.f};
         hero->style.gap = 6;
         hero->style.grow = 1.f;
-        hero->style.justify = Justify::End;
         hero->style.min_h = compact ? 70.f : 150.f;
-        hero_title_ = hero->add<Text>("", compact ? TextRole::Xl : TextRole::Hero);
+        auto *htxt = hero->add<Node>();
+        htxt->style.dir = Dir::Column;
+        htxt->style.gap = 6;
+        htxt->style.grow = 1.f;
+        htxt->style.shrink = 1.f;
+        htxt->style.justify = Justify::End;
+        hero_title_ = htxt->add<Text>("", compact ? TextRole::Xl : TextRole::Hero);
         hero_title_->display_font = true;
-        hero_sub_ = hero->add<Text>("", TextRole::Lg);
+        hero_sub_ = htxt->add<Text>("", TextRole::Lg);
         hero_sub_->dim = true;
+        if (wx) {
+            // non-focusable corner panel (never in the focus order)
+            weather_card_ = hero->add<WeatherCard>(app_, wxw);
+            weather_card_->style.has_self_align = true;
+            weather_card_->style.self_align = Align::Start;
+            weather_card_->set_snapshot(app_.weather().snapshot());
+        }
 
         // rows
         auto *rows = into.add<Scroller>(Dir::Column);
@@ -555,7 +532,6 @@ namespace Foyer {
             sc->style.align = Align::Center;
             sc->focus_memory = true;
             sc->margin = t.page_margin;
-            add_weather(*sc);
             for (auto &tile : row.tiles) {
                 TileInfo info = resolve(tile);
                 float w = tile_width(t, tile.size, e.metrics().breakpoint());
@@ -573,7 +549,6 @@ namespace Foyer {
             }
         }
         if (tab.rows.empty()) {
-            add_weather(*rows);
             auto *hint = rows->add<Text>("This tab is empty. Add rows in Settings \xE2\x86\x92 Layout.", TextRole::Md);
             hint->dim = true;
             hint->style.pad = Edges{t.page_margin, 20, 0, 0};

@@ -34,21 +34,19 @@ namespace Foyer {
         ui::Text *name_ = nullptr;
     };
 
-    // Home-screen weather widget: current conditions + a 3-day strip, an NWS
-    // alert strip when active. Focusable; OK opens Settings -> Weather.
-    // Fixed slots (no rebuild on data change): set_snapshot() updates in place.
+    // Home-screen weather widget: a NON-focusable panel parked in the top-right
+    // corner of the home tab (hero area): current conditions + 3-day strip,
+    // NWS alert strip when active. Never in the focus order; configured in
+    // Settings -> Weather. Fixed slots: set_snapshot() updates in place.
     class WeatherCard : public ui::Box {
     public:
         // Height is content-driven (no fixed aspect): the card grows with the
         // alert strip / day strip so nothing overlaps at any UI scale.
         WeatherCard(App &app, float width_dp);
         void set_snapshot(const WeatherSnapshot &s);
-        bool tick(ui::Engine &e, float dt) override;
         void paint(ui::Canvas &c, const SDL_FRect &r, float alpha) override;
-        void paint_over(ui::Canvas &c, const SDL_FRect &r, float alpha) override;
     private:
         App &app_;
-        ui::Animated hl_{0.f};
         ui::Node *alert_row_ = nullptr;
         ui::Image *alert_icon_ = nullptr;
         ui::Text *alert_a_ = nullptr, *alert_b_ = nullptr;
