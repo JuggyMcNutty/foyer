@@ -153,7 +153,7 @@ namespace Foyer {
         vol_ = row("Volume", "--", nullptr, "volume");
         vol_->on_adjust = [this](Action a) {
             if (volume_ < 0) return true;
-            int v = std::clamp(volume_ + (a == Action::Right ? 5 : -5), 0, 150);
+            int v = std::clamp(volume_ + (a == Action::Right ? 5 : -5), 0, 100);
             volume_ = v;
             vol_->set_value(std::to_string(v) + "%");
             app_.play_click();
