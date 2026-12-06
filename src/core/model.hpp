@@ -68,6 +68,16 @@ namespace Foyer {
         std::map<int, std::string> keys;     // code -> action name (default if missing)
         std::map<int, std::string> labels;   // code -> label override ("")
     };
+    // Weather widget (home screen): Open-Meteo forecast + NWS alerts (US).
+    // location 0/0 = not set (widget hidden until the settings page picks one).
+    struct WeatherSettings {
+        bool enabled = true;
+        std::string place;                   // display name from the search
+        double latitude = 0, longitude = 0;
+        std::string country;                 // geocoded country_code; "US" -> NWS alerts
+        std::string units = "celsius";       // "celsius" | "fahrenheit"
+        int forecast_days = 3;
+    };
     struct Settings {
         std::string theme = "default";
         std::string accent;        // "" = theme accent, else #RRGGBB
@@ -88,6 +98,7 @@ namespace Foyer {
         std::string gamepad_mappings;
         bool mouse_select = false;
         AirmouseSettings airmouse;
+        WeatherSettings weather;
         std::string autostart;
         size_t asset_budget_mb = 96;
         std::vector<KeyBinding> hotkeys;

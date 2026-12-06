@@ -4,6 +4,7 @@ set(SOURCES
   core/config.cpp
   core/layout_model.cpp
   core/model.cpp
+  core/weather.cpp
   platform/process.cpp
   platform/power.cpp
   platform/sysctl.cpp

@@ -5,6 +5,7 @@
 
 #include "kit.hpp"
 #include "../core/model.hpp"
+#include "../core/weather.hpp"
 
 namespace Foyer {
     class App;
@@ -33,6 +34,28 @@ namespace Foyer {
         ui::Text *name_ = nullptr;
     };
 
+    // Home-screen weather widget: current conditions + a 3-day strip, an NWS
+    // alert strip when active. Focusable; OK opens Settings -> Weather.
+    // Fixed slots (no rebuild on data change): set_snapshot() updates in place.
+    class WeatherCard : public ui::Box {
+    public:
+        WeatherCard(App &app, float width_dp, float aspect);
+        void set_snapshot(const WeatherSnapshot &s);
+        bool tick(ui::Engine &e, float dt) override;
+        void paint(ui::Canvas &c, const SDL_FRect &r, float alpha) override;
+        void paint_over(ui::Canvas &c, const SDL_FRect &r, float alpha) override;
+    private:
+        App &app_;
+        ui::Animated hl_{0.f};
+        ui::Node *alert_row_ = nullptr;
+        ui::Image *alert_icon_ = nullptr;
+        ui::Text *alert_a_ = nullptr, *alert_b_ = nullptr;
+        ui::Image *icon_ = nullptr;
+        ui::Text *place_ = nullptr, *temp_ = nullptr, *cond_ = nullptr, *meta_ = nullptr;
+        struct DaySlot { ui::Node *slot = nullptr; ui::Text *day = nullptr; ui::Image *ic = nullptr; ui::Text *hi = nullptr, *lo = nullptr; };
+        DaySlot days_[3];
+    };
+
     // The root layer: top bar (tabs + status), the active tab's content,
     // a focused-art wallpaper and the toast stack.
     class Shell : public ui::Layer {
@@ -58,6 +81,13 @@ namespace Foyer {
         App &app_;
         std::string tab_id_;
         ui::Node *tabs_row_ = nullptr;
+        // weather widget state (home tab): card pointer, last seen snapshot
+        // generation, and whether it is currently shown (rebuild on flip).
+        WeatherCard *weather_card_ = nullptr;
+        uint64_t weather_gen_ = 0;
+        bool weather_visible_ = false;
+        bool weather_wanted() const;
+        void weather_refresh_check();
         ui::Node *content_ = nullptr;
         ui::Text *clock_ = nullptr;
         ui::Image *net_icon_ = nullptr, *vol_icon_ = nullptr;

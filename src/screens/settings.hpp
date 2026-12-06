@@ -140,6 +140,32 @@ namespace Foyer {
         void fill(ui::Engine &e, ui::Node &body) override;
     };
 
+    // Weather widget config: enable, location (geocoded search or manual
+    // coordinates), units, manual refresh. Data: Open-Meteo; alerts: NWS
+    // (US coordinates only).
+    class WeatherPage : public Page {
+    public:
+        explicit WeatherPage(App &a): Page(a, "Weather", "Home-screen widget and alerts") {}
+        bool tick(ui::Engine &e, float dt) override;
+    protected:
+        void fill(ui::Engine &e, ui::Node &body) override;
+    private:
+        // Async geocode/refresh callbacks hold a weak_ptr to this: a search
+        // that finishes after the page was popped is dropped, not run on a
+        // freed page (same guard as StatsPage).
+        std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
+        kit::RowButton *enable_ = nullptr, *place_ = nullptr, *coords_ = nullptr,
+                       *units_ = nullptr, *refresh_ = nullptr;
+        float poll_ = 0;
+        std::string coord_text() const;
+        std::string units_text() const;
+        std::string refresh_text() const;
+        void refresh_rows();
+        void search();
+        void edit_coords();
+        void pick_units();
+    };
+
     class AppearancePage : public Page {
     public:
         explicit AppearancePage(App &a): Page(a, "Appearance", "Theme, colours, wallpaper and motion") {}

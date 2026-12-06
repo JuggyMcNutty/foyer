@@ -1,5 +1,7 @@
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <deque>
 
@@ -282,6 +284,209 @@ namespace Foyer {
         wall_mix_.to(1.f);
     }
 
+    // ---- WeatherCard -----------------------------------------------------------------
+    namespace {
+        const char *kWeekdays[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+        // "2026-12-06" -> "Sun" (the date's own calendar day; weekday only).
+        std::string weekday_short(const std::string &date)
+        {
+            if (date.size() < 10) return "";
+            std::tm tm{};
+            tm.tm_year = std::atoi(date.substr(0, 4).c_str()) - 1900;
+            tm.tm_mon = std::atoi(date.substr(5, 2).c_str()) - 1;
+            tm.tm_mday = std::atoi(date.substr(8, 2).c_str());
+            time_t t = timegm(&tm);
+            if (t == (time_t) -1) return "";
+            std::tm lt{};
+            localtime_r(&t, &lt);
+            return kWeekdays[lt.tm_wday % 7];
+        }
+        std::string temp_str(double v, bool fahrenheit)
+        {
+            char buf[16];
+            std::snprintf(buf, sizeof buf, "%.0f\xC2\xB0", v);
+            return std::string(buf) + (fahrenheit ? "F" : "C");
+        }
+    }
+
+    WeatherCard::WeatherCard(App &app, float width_dp, float aspect): app_(app)
+    {
+        focusable = true;
+        style.w = Dim::dp(width_dp);
+        style.h = Dim::dp(width_dp / aspect);
+        style.shrink = 0.f;
+        style.dir = Dir::Column;
+        style.pad = Edges::all(16);
+        style.gap = 8;
+        radius = 18;
+
+        // NWS alert strip (hidden until an alert is active)
+        alert_row_ = add<Node>();
+        alert_row_->style.dir = Dir::Row;
+        alert_row_->style.align = Align::Center;
+        alert_row_->style.gap = 8;
+        alert_row_->style.shrink = 0.f;
+        alert_row_->visible = false;
+        alert_icon_ = alert_row_->add<Image>(app_.icon("weather-alert"), Fit::Contain);
+        alert_icon_->style.w = Dim::dp(18); alert_icon_->style.h = Dim::dp(18);
+        alert_icon_->has_tint = true;
+        alert_a_ = alert_row_->add<Text>("", TextRole::Sm);
+        alert_a_->max_lines = 1;
+        alert_a_->style.grow = 1.f;
+        alert_a_->style.shrink = 1.f;
+        alert_b_ = add<Text>("", TextRole::Sm);
+        alert_b_->max_lines = 1;
+        alert_b_->dim = true;
+        alert_b_->visible = false;
+
+        // current: [icon] place / big temp, then condition + meta
+        auto *cur = add<Node>();
+        cur->style.dir = Dir::Row;
+        cur->style.align = Align::Center;
+        cur->style.gap = 12;
+        cur->style.shrink = 0.f;
+        icon_ = cur->add<Image>(app_.icon("weather-cloud"), Fit::Contain);
+        icon_->style.w = Dim::dp(44); icon_->style.h = Dim::dp(44);
+        icon_->has_tint = true;
+        auto *col = cur->add<Node>();
+        col->style.dir = Dir::Column;
+        col->style.gap = 0;
+        col->style.grow = 1.f;
+        col->style.shrink = 1.f;
+        place_ = col->add<Text>("", TextRole::Sm);
+        place_->dim = true;
+        place_->max_lines = 1;
+        temp_ = col->add<Text>("", TextRole::Xl);
+        temp_->display_font = true;
+        cond_ = add<Text>("", TextRole::Md);
+        cond_->max_lines = 1;
+        meta_ = add<Text>("", TextRole::Sm);
+        meta_->dim = true;
+        meta_->max_lines = 1;
+
+        // 3-day strip: [weekday icon hi/lo] x3
+        auto *days = add<Node>();
+        days->style.dir = Dir::Row;
+        days->style.gap = 14;
+        days->style.shrink = 0.f;
+        for (int i = 0; i < 3; ++i) {
+            auto *slot = days->add<Node>();
+            slot->style.dir = Dir::Row;
+            slot->style.align = Align::Center;
+            slot->style.gap = 6;
+            slot->style.grow = 1.f;
+            slot->style.shrink = 1.f;
+            slot->visible = false;
+            days_[i].slot = slot;
+            days_[i].day = slot->add<Text>("", TextRole::Xs);
+            days_[i].day->dim = true;
+            days_[i].ic = slot->add<Image>(app_.icon("weather-cloud"), Fit::Contain);
+            days_[i].ic->style.w = Dim::dp(22); days_[i].ic->style.h = Dim::dp(22);
+            days_[i].ic->has_tint = true;
+            auto *tv = slot->add<Node>();
+            tv->style.dir = Dir::Column;
+            tv->style.gap = 0;
+            days_[i].hi = tv->add<Text>("", TextRole::Sm);
+            days_[i].lo = tv->add<Text>("", TextRole::Xs);
+            days_[i].lo->dim = true;
+        }
+    }
+
+    void WeatherCard::set_snapshot(const WeatherSnapshot &s)
+    {
+        const Tokens &t = app_.ui().tokens();
+        bool f = s.units == "fahrenheit";
+        place_->set(s.place);
+        temp_->set(temp_str(s.temp, f));
+        WmoInfo wi = wmo_info(s.code, s.day);
+        cond_->set(wi.label);
+        icon_->set_path(app_.icon(wi.icon));
+        icon_->tint = t.text;
+        // meta: humidity/wind, or the cache age once it is stale (>3 h)
+        uint64_t now = (uint64_t) std::time(nullptr);
+        if (s.fetched && now > s.fetched + 3 * 3600)
+            meta_->set("Updated " + weather_age(s.fetched, now));
+        else {
+            std::string m;
+            if (s.humidity >= 0) m += std::to_string(s.humidity) + "% RH";
+            if (s.wind > 0) {
+                if (!m.empty()) m += "  \xC2\xB7  ";
+                char buf[24];
+                std::snprintf(buf, sizeof buf, "%.0f %s", s.wind, f ? "mph" : "km/h");
+                m += buf;
+            }
+            meta_->set(m);
+        }
+        // alerts: top two; Severe/Extreme in danger, else accent
+        size_t na = s.alerts.size() > 2 ? 2 : s.alerts.size();
+        alert_row_->visible = na > 0;
+        if (na > 0) {
+            const WeatherAlert &a0 = s.alerts[0];
+            bool bad = a0.severity == "Severe" || a0.severity == "Extreme";
+            SDL_Color col = bad ? t.danger : t.accent;
+            alert_a_->set(a0.event + "  \xC2\xB7  " + a0.severity);
+            alert_a_->has_color = true;
+            alert_a_->color = col;
+            alert_icon_->tint = col;
+        }
+        alert_b_->visible = na > 1;
+        if (na > 1) alert_b_->set(s.alerts[1].event + "  \xC2\xB7  " + s.alerts[1].severity);
+        for (int i = 0; i < 3; ++i) {
+            bool have = i < (int) s.days.size();
+            days_[i].slot->visible = have;
+            if (!have) continue;
+            const WeatherDay &d = s.days[i];
+            days_[i].day->set(weekday_short(d.date));
+            WmoInfo di = wmo_info(d.code, true);
+            days_[i].ic->set_path(app_.icon(di.icon));
+            days_[i].ic->tint = t.text_dim;
+            days_[i].hi->set(temp_str(d.max, f));
+            days_[i].lo->set(temp_str(d.min, f));
+        }
+        invalidate_layout();
+    }
+
+    bool WeatherCard::tick(Engine &e, float dt)
+    {
+        bool a = Box::tick(e, dt);
+        bool f = focused();
+        hl_.to(f ? 1.f : 0.f);
+        scale.to(f ? e.tokens().focus_scale : 1.f);
+        ty.to(f ? -6.f : 0.f);
+        a |= hl_.step(dt, 300.f);
+        return a;
+    }
+
+    void WeatherCard::paint(Canvas &c, const SDL_FRect &r, float alpha)
+    {
+        (void) alpha;
+        if (!engine_) return;
+        const auto &m = engine_->metrics();
+        const Tokens &t = engine_->tokens();
+        float rad = m.dp(radius);
+        float h = hl_.get();
+        c.shadow({r.x, r.y + m.dp(10 + 8 * h), r.w, r.h}, rad, m.dp(18 + 22 * h),
+                 with_alpha(t.shadow, (Uint8) (t.shadow.a * (0.6f + 0.4f * h))));
+        if (h > 0.01f)
+            c.shadow({r.x, r.y + m.dp(6), r.w, r.h}, rad, m.dp(36), with_alpha(t.accent, (Uint8) (0x70 * h)));
+        c.rounded(r, rad, t.surface);
+        c.gradient({r.x + rad * 0.3f, r.y + 1, r.w - rad * 0.6f, r.h * 0.45f},
+                   {255, 255, 255, (Uint8) (10 + 12 * h)}, {255, 255, 255, 0});
+    }
+
+    void WeatherCard::paint_over(Canvas &c, const SDL_FRect &r, float alpha)
+    {
+        (void) alpha;
+        if (!engine_) return;
+        float h = hl_.get();
+        if (h < 0.01f) return;
+        const auto &m = engine_->metrics();
+        const Tokens &t = engine_->tokens();
+        float gap = m.dp(5);
+        SDL_FRect ring{r.x - gap, r.y - gap, r.w + 2 * gap, r.h + 2 * gap};
+        c.border(ring, m.dp(radius) + gap, m.dp(t.focus_ring_width), with_alpha(t.focus_ring, (Uint8) (255 * h)));
+    }
+
     static float tile_width(const Tokens &t, TileSize s, Breakpoint bp)
     {
         float w = t.tile_w;
@@ -297,6 +502,18 @@ namespace Foyer {
     {
         const Tokens &t = e.tokens();
         bool compact = e.metrics().breakpoint() == Breakpoint::XS;
+        // weather card: first element of the first row (or standalone when the
+        // tab has no rows). Re-created on every build; state tracked below.
+        weather_card_ = nullptr;
+        bool wx = weather_wanted();
+        weather_visible_ = wx;
+        float wxw = tile_width(t, TileSize::Medium, e.metrics().breakpoint()) * 1.3f;
+        auto add_weather = [&](Node &parent) {
+            if (!wx || weather_card_) return;
+            weather_card_ = parent.add<WeatherCard>(app_, wxw, 1.5f);
+            weather_card_->set_snapshot(app_.weather().snapshot());
+            weather_card_->on_activate = [this] { open_settings_page(app_, "weather"); };
+        };
         // hero text
         auto *hero = into.add<Node>();
         hero->style.dir = Dir::Column;
@@ -334,6 +551,7 @@ namespace Foyer {
             sc->style.align = Align::Center;
             sc->focus_memory = true;
             sc->margin = t.page_margin;
+            add_weather(*sc);
             for (auto &tile : row.tiles) {
                 TileInfo info = resolve(tile);
                 float w = tile_width(t, tile.size, e.metrics().breakpoint());
@@ -351,6 +569,7 @@ namespace Foyer {
             }
         }
         if (tab.rows.empty()) {
+            add_weather(*rows);
             auto *hint = rows->add<Text>("This tab is empty. Add rows in Settings \xE2\x86\x92 Layout.", TextRole::Md);
             hint->dim = true;
             hint->style.pad = Edges{t.page_margin, 20, 0, 0};
@@ -477,10 +696,37 @@ namespace Foyer {
         (void) e;
     }
 
+    bool Shell::weather_wanted() const
+    {
+        const auto &w = app_.settings().weather;
+        return w.enabled && (w.latitude != 0 || w.longitude != 0) && app_.weather().snapshot().valid;
+    }
+
+    // Snapshot changed: update the card in place, or rebuild the tab when the
+    // card's visibility flips (first data arrival / location cleared).
+    void Shell::weather_refresh_check()
+    {
+        uint64_t g = app_.weather().generation();
+        if (g == weather_gen_) return;
+        weather_gen_ = g;
+        bool want = weather_wanted();
+        if (want != weather_visible_) {
+            weather_visible_ = want;
+            if (content_ && !content_->children().empty()) {
+                content_->clear_children();
+                build_tab(app_.ui());
+                invalidate_layout();
+            }
+            return;
+        }
+        if (weather_card_) weather_card_->set_snapshot(app_.weather().snapshot());
+    }
+
     bool Shell::tick(Engine &e, float dt)
     {
         Uint64 now = SDL_GetTicks();
         if (now - last_clock_ > 1000) { last_clock_ = now; update_status(e); }
+        weather_refresh_check();
         bool a = wall_a_.tick(e, dt);
         a |= wall_b_.tick(e, dt);
         a |= wall_mix_.step(dt, 120.f);

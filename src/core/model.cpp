@@ -151,9 +151,9 @@ namespace Foyer {
     {
         if (auto v = t[k].value<T>()) out = *v;
     }
-    static void get_f(const toml::table &t, const char *k, float &out)
+    template <typename T> static void get_f(const toml::table &t, const char *k, T &out)
     {
-        if (auto v = t[k].value<double>()) out = (float) *v;
+        if (auto v = t[k].value<double>()) out = (T) *v;   // float and double call sites
     }
     static void get_i(const toml::table &t, const char *k, int &out)
     {
@@ -250,6 +250,15 @@ namespace Foyer {
                 break;
             }
         }
+        if (auto a = t["weather"].as_table()) {
+            get(*a, "enabled", s.weather.enabled);
+            get(*a, "place", s.weather.place);
+            get_f(*a, "latitude", s.weather.latitude);
+            get_f(*a, "longitude", s.weather.longitude);
+            get(*a, "country", s.weather.country);
+            get(*a, "units", s.weather.units);
+            get_i(*a, "forecast_days", s.weather.forecast_days);
+        }
         if (auto a = t["launcher"].as_table()) {
             get(*a, "autostart", s.autostart);
             int b = (int) s.asset_budget_mb;
@@ -269,6 +278,8 @@ namespace Foyer {
         s.overscan = std::clamp(s.overscan, 0, 20);
         s.sound_volume = std::clamp(s.sound_volume, 0, 10);
         s.screensaver_dim = std::clamp(s.screensaver_dim, 0, 100);
+        s.weather.forecast_days = std::clamp(s.weather.forecast_days, 1, 7);
+        if (s.weather.units != "fahrenheit") s.weather.units = "celsius";
         return s;
     }
 
@@ -294,6 +305,10 @@ namespace Foyer {
             t.insert("input", toml::table{{"gamepad", s.gamepad}, {"gamepad_mappings", s.gamepad_mappings},
                                           {"mouse_select", s.mouse_select}, {"airmouse", am}});
         }
+        t.insert("weather", toml::table{{"enabled", s.weather.enabled}, {"place", s.weather.place},
+                                        {"latitude", s.weather.latitude}, {"longitude", s.weather.longitude},
+                                        {"country", s.weather.country}, {"units", s.weather.units},
+                                        {"forecast_days", s.weather.forecast_days}});
         t.insert("launcher", toml::table{{"autostart", s.autostart}, {"asset_budget_mb", (int64_t) s.asset_budget_mb}});
         toml::array hk;
         for (auto &h : s.hotkeys) hk.push_back(toml::table{{"key", h.key}, {"command", h.command}});

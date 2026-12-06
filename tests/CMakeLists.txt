@@ -2,12 +2,15 @@ add_executable(foyer_tests
   test_core.cpp
   test_engine.cpp
   test_model.cpp
+  test_weather.cpp
   ${PROJECT_SOURCE_DIR}/src/core/model.cpp
   ${PROJECT_SOURCE_DIR}/src/core/config.cpp
   ${PROJECT_SOURCE_DIR}/src/core/layout_model.cpp
+  ${PROJECT_SOURCE_DIR}/src/core/weather.cpp
   ${PROJECT_SOURCE_DIR}/src/input/action_mapper.cpp
   ${PROJECT_SOURCE_DIR}/src/platform/process.cpp
   ${PROJECT_SOURCE_DIR}/src/platform/sysctl.cpp
+  ${PROJECT_SOURCE_DIR}/src/jobs/job_queue.cpp
   ${PROJECT_SOURCE_DIR}/src/render/util.cpp
   ${PROJECT_SOURCE_DIR}/src/ui/engine/units.cpp
   ${PROJECT_SOURCE_DIR}/src/ui/engine/node.cpp

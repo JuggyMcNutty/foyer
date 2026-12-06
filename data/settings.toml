@@ -26,6 +26,15 @@ gamepad = true
 gamepad_mappings = ""
 mouse_select = false
 
+[weather]
+enabled = true
+place = ""          # set in Settings → Weather (search or manual lat/lon)
+latitude = 0
+longitude = 0
+country = ""        # geocoded country_code; "US" also fetches NWS alerts
+units = "celsius"   # celsius | fahrenheit (wind follows: km/h | mph)
+forecast_days = 3
+
 [launcher]
 autostart = ""
 asset_budget_mb = 96

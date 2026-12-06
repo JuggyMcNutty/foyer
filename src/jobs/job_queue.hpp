@@ -9,6 +9,8 @@
 #include <map>
 #include <memory>
 
+#include <SDL3/SDL.h>   // SDL_Event (handle_event), SDL_RegisterEvents
+
 namespace Foyer {
     struct JobResult {
         bool ok = false;

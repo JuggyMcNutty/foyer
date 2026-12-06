@@ -612,6 +612,22 @@ void App::refresh_status()
 }
 
 // ---- app lifecycle ---------------------------------------------------------
+void App::refresh_weather()
+{
+    last_weather_ = SDL_GetTicks();
+    if (!opt_.screenshot.empty() || opt_.overlay) return;   // no network in captures / second instance
+    const auto &w = settings_.weather;
+    WeatherRequest req;
+    req.place = w.place;
+    req.latitude = w.latitude;
+    req.longitude = w.longitude;
+    req.country = w.country;
+    req.units = w.units;
+    req.forecast_days = w.forecast_days;
+    if (!w.enabled || !req.valid()) return;
+    weather_->refresh(req, [] { ui::invalidate(); });
+}
+
 void App::report_exit(int code)
 {
     Uint64 ran = SDL_GetTicks() - app_started_;

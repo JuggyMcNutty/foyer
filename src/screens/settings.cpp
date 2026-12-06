@@ -1,6 +1,9 @@
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <ctime>
 #include <set>
 
 #include <lconfig.h>
@@ -25,6 +28,7 @@ namespace Foyer {
             {"network", "Network", "Ethernet and WiFi", "network"},
             {"bluetooth", "Bluetooth", "Pair devices", "bluetooth"},
             {"launcher", "Launcher", "Sounds, clock, input", "sliders"},
+            {"weather", "Weather", "Home-screen widget and alerts", "weather"},
             {"system", "System", "About this device", "info"},
             {"stats", "Stats", "CPU, memory, temperatures", "stats"},
             {"power", "Power", "Sleep, restart, shut down", "power"},
@@ -116,6 +120,7 @@ namespace Foyer {
         else if (id == "power") p = std::make_unique<PowerPage>(app);
         else if (id == "appearance") p = std::make_unique<AppearancePage>(app);
         else if (id == "launcher") p = std::make_unique<LauncherPage>(app);
+        else if (id == "weather") p = std::make_unique<WeatherPage>(app);
         else if (id == "layout") p = std::make_unique<LayoutEditor>(app);
         if (p) app.ui().push(std::move(p));
     }
@@ -1134,5 +1139,161 @@ namespace Foyer {
             }
         }
         return a;
+    }
+
+    // ---- Weather page ----------------------------------------------------------
+    namespace {
+        // Strict double parse (no trailing junk), for the coordinate field.
+        bool parse_double_strict(const std::string &s, double &out)
+        {
+            size_t b = s.find_first_not_of(" \t");
+            if (b == std::string::npos) return false;
+            errno = 0;
+            char *end = nullptr;
+            out = std::strtod(s.c_str() + b, &end);
+            if (!end) return false;
+            while (*end == ' ' || *end == '\t') ++end;
+            return *end == '\0' && errno == 0;
+        }
+    }
+
+    std::string WeatherPage::coord_text() const
+    {
+        const auto &w = app_.settings().weather;
+        if (w.latitude == 0 && w.longitude == 0) return "";
+        char buf[48];
+        std::snprintf(buf, sizeof buf, "%.4f, %.4f", w.latitude, w.longitude);
+        return buf;
+    }
+
+    std::string WeatherPage::units_text() const
+    {
+        return app_.settings().weather.units == "fahrenheit"
+            ? "Fahrenheit (\xC2\xB0F, mph)"
+            : "Celsius (\xC2\xB0C, km/h)";
+    }
+
+    std::string WeatherPage::refresh_text() const
+    {
+        const WeatherService &ws = app_.weather();
+        if (ws.in_flight()) return "Updating\xE2\x80\xA6";
+        uint64_t f = ws.snapshot().fetched;
+        if (!f) return "Never";
+        return "Updated " + weather_age(f, (uint64_t) std::time(nullptr));
+    }
+
+    void WeatherPage::refresh_rows()
+    {
+        const auto &w = app_.settings().weather;
+        enable_->set_value(kit::onoff(w.enabled));
+        place_->set_value(w.place.empty() ? "Not set" : w.place);
+        std::string c = coord_text();
+        coords_->set_value(c.empty() ? "Not set" : c);
+        units_->set_value(units_text());
+    }
+
+    void WeatherPage::fill(ui::Engine &e, ui::Node &body)
+    {
+        (void) e;
+        enable_ = row("Show on home screen", kit::onoff(app_.settings().weather.enabled),
+                      [this] {
+            auto &w = app_.settings().weather;
+            w.enabled = !w.enabled;
+            app_.save_settings();
+            ui::invalidate();
+            refresh_rows();
+            if (w.enabled) app_.refresh_weather();
+        }, "sliders", "Widget on the home screen" );
+        place_ = row("Location", "", [this] { search(); }, "search", "Search by city or town name");
+        coords_ = row("Coordinates", "", [this] { edit_coords(); }, "display", "Manual latitude, longitude");
+        units_ = row("Units", "", [this] { pick_units(); }, "sliders", "Temperature and wind units");
+        refresh_ = row("Refresh now", "", [this] {
+            app_.refresh_weather();
+            refresh_->set_value(refresh_text());
+        }, "restart", "Forecast and active alerts");
+        kit::info_row(&body, "Data", "Open-Meteo \xC2\xB7 alerts: NWS (US)");
+        refresh_rows();
+        refresh_->set_value(refresh_text());
+    }
+
+    bool WeatherPage::tick(ui::Engine &e, float dt)
+    {
+        bool a = Page::tick(e, dt);
+        poll_ += dt;
+        if (poll_ >= 1.f) {
+            poll_ = 0;
+            if (refresh_) refresh_->set_value(refresh_text());
+        }
+        return a;
+    }
+
+    void WeatherPage::search()
+    {
+        app_.ui().push(std::make_unique<KeyboardSheet>(app_, "Search for a place", "", false,
+            [this](const std::string &q) {
+                std::weak_ptr<bool> alive = alive_;
+                app_.weather().geocode(q, [this, alive, q](bool ok, std::vector<GeoPlace> places) {
+                    if (alive.expired()) return;
+                    if (!ok) { app_.toast("Location search failed (offline?)", true); return; }
+                    if (places.empty()) { app_.toast("No matches for \xE2\x80\x9C" + q + "\xE2\x80\x9D", true); return; }
+                    auto shared = std::make_shared<std::vector<GeoPlace>>(std::move(places));
+                    std::vector<std::string> opts;
+                    for (const auto &p : *shared) opts.push_back(p.label());
+                    app_.ui().push(std::make_unique<ChoiceSheet>(app_, "Choose a location", opts, 0,
+                        [this, alive, shared](int i) {
+                            if (alive.expired()) return;
+                            const GeoPlace &p = (*shared)[i];
+                            auto &w = app_.settings().weather;
+                            w.place = p.label();
+                            w.latitude = p.latitude;
+                            w.longitude = p.longitude;
+                            w.country = p.country_code;
+                            app_.save_settings();
+                            app_.toast("Weather location: " + w.place);
+                            app_.refresh_weather();
+                            refresh_rows();
+                        }));
+                });
+            }));
+    }
+
+    void WeatherPage::edit_coords()
+    {
+        app_.ui().push(std::make_unique<KeyboardSheet>(app_, "Latitude, longitude", coord_text(), false,
+            [this](const std::string &t) {
+                size_t comma = t.find(',');
+                if (comma == std::string::npos) { app_.toast("Format: latitude, longitude", true); return; }
+                double la = 0, lo = 0;
+                if (!parse_double_strict(t.substr(0, comma), la) || !parse_double_strict(t.substr(comma + 1), lo)
+                    || !(la >= -90 && la <= 90) || !(lo >= -180 && lo <= 180)) {
+                    app_.toast("Invalid coordinates", true);
+                    return;
+                }
+                auto &w = app_.settings().weather;
+                w.latitude = la;
+                w.longitude = lo;
+                char buf[48];
+                std::snprintf(buf, sizeof buf, "%.4f, %.4f", la, lo);
+                w.place = buf;
+                w.country = "";   // manual: NWS alerts are tried; a 400 means "not covered"
+                app_.save_settings();
+                app_.refresh_weather();
+                refresh_rows();
+            }));
+    }
+
+    void WeatherPage::pick_units()
+    {
+        bool f = app_.settings().weather.units == "fahrenheit";
+        app_.ui().push(std::make_unique<ChoiceSheet>(app_, "Units",
+            std::vector<std::string>{"Celsius (\xC2\xB0C, km/h)", "Fahrenheit (\xC2\xB0F, mph)"},
+            f ? 1 : 0,
+            [this](int i) {
+                auto &w = app_.settings().weather;
+                w.units = i == 1 ? "fahrenheit" : "celsius";
+                app_.save_settings();
+                app_.refresh_weather();
+                refresh_rows();
+            }));
     }
 }

@@ -11,6 +11,7 @@
 #include <spdlog/spdlog.h>
 
 #include "model.hpp"
+#include "weather.hpp"
 #include "../jobs/job_queue.hpp"
 #include "../platform/process.hpp"
 #include "../input/action.hpp"
@@ -102,6 +103,10 @@ namespace Foyer {
         void open_power_menu();         // Sleep / Restart / Shut down sheet
         void refresh_status();
 
+        // weather widget service (Open-Meteo + NWS alerts; cached in state dir)
+        WeatherService& weather() { return *weather_; }
+        void refresh_weather();         // 30-min cycle; no-ops in overlay/screenshot
+
         // helpers for screens
         std::string resolve_art(const std::string &p) const;   // data-dir relative -> abs
         std::string icon(const std::string &name) const;        // ui icon path
@@ -123,6 +128,7 @@ namespace Foyer {
         SDL_Renderer *renderer_ = nullptr;
         std::unique_ptr<ui::Engine> engine_;
         std::unique_ptr<JobQueue> jobs_;
+        std::unique_ptr<WeatherService> weather_;
         std::unique_ptr<Sound> sound_;
         std::thread sound_init_;
         std::atomic<bool> sound_ready_{false};
@@ -131,7 +137,7 @@ namespace Foyer {
         std::string app_title_, app_command_, app_log_;
         Uint64 app_started_ = 0;
         bool quit_ = false;
-        Uint64 last_input_ = 0, last_status_ = 0, last_frame_ = 0;
+        Uint64 last_input_ = 0, last_status_ = 0, last_frame_ = 0, last_weather_ = 0;
         bool screensaver_ = false;
         const void *power_sheet_ = nullptr;  // identity of the open power sheet (never dereferenced)
         int frames_ = 0;
