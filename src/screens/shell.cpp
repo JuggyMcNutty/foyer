@@ -309,11 +309,10 @@ namespace Foyer {
         }
     }
 
-    WeatherCard::WeatherCard(App &app, float width_dp, float aspect): app_(app)
+    WeatherCard::WeatherCard(App &app, float width_dp): app_(app)
     {
         focusable = true;
         style.w = Dim::dp(width_dp);
-        style.h = Dim::dp(width_dp / aspect);
         style.shrink = 0.f;
         style.dir = Dir::Column;
         style.pad = Edges::all(16);
@@ -371,19 +370,24 @@ namespace Foyer {
         days->style.shrink = 0.f;
         for (int i = 0; i < 3; ++i) {
             auto *slot = days->add<Node>();
-            slot->style.dir = Dir::Row;
+            slot->style.dir = Dir::Column;
             slot->style.align = Align::Center;
-            slot->style.gap = 6;
+            slot->style.gap = 2;
             slot->style.grow = 1.f;
             slot->style.shrink = 1.f;
             slot->visible = false;
             days_[i].slot = slot;
             days_[i].day = slot->add<Text>("", TextRole::Xs);
             days_[i].day->dim = true;
-            days_[i].ic = slot->add<Image>(app_.icon("weather-cloud"), Fit::Contain);
-            days_[i].ic->style.w = Dim::dp(22); days_[i].ic->style.h = Dim::dp(22);
+            auto *ir = slot->add<Node>();
+            ir->style.dir = Dir::Row;
+            ir->style.align = Align::Center;
+            ir->style.justify = Justify::Center;
+            ir->style.gap = 6;
+            days_[i].ic = ir->add<Image>(app_.icon("weather-cloud"), Fit::Contain);
+            days_[i].ic->style.w = Dim::dp(20); days_[i].ic->style.h = Dim::dp(20);
             days_[i].ic->has_tint = true;
-            auto *tv = slot->add<Node>();
+            auto *tv = ir->add<Node>();
             tv->style.dir = Dir::Column;
             tv->style.gap = 0;
             days_[i].hi = tv->add<Text>("", TextRole::Sm);
@@ -510,7 +514,7 @@ namespace Foyer {
         float wxw = tile_width(t, TileSize::Medium, e.metrics().breakpoint()) * 1.3f;
         auto add_weather = [&](Node &parent) {
             if (!wx || weather_card_) return;
-            weather_card_ = parent.add<WeatherCard>(app_, wxw, 1.5f);
+            weather_card_ = parent.add<WeatherCard>(app_, wxw);
             weather_card_->set_snapshot(app_.weather().snapshot());
             weather_card_->on_activate = [this] { open_settings_page(app_, "weather"); };
         };

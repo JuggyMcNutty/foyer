@@ -39,7 +39,9 @@ namespace Foyer {
     // Fixed slots (no rebuild on data change): set_snapshot() updates in place.
     class WeatherCard : public ui::Box {
     public:
-        WeatherCard(App &app, float width_dp, float aspect);
+        // Height is content-driven (no fixed aspect): the card grows with the
+        // alert strip / day strip so nothing overlaps at any UI scale.
+        WeatherCard(App &app, float width_dp);
         void set_snapshot(const WeatherSnapshot &s);
         bool tick(ui::Engine &e, float dt) override;
         void paint(ui::Canvas &c, const SDL_FRect &r, float alpha) override;
