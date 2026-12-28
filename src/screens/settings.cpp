@@ -1168,9 +1168,12 @@ namespace Foyer {
 
     std::string WeatherPage::units_text() const
     {
+        // The labels (here and in pick_units) are split after the degree
+        // sign: "\xB0C" is one hex escape, C and F being hex digits, not a
+        // byte and a letter.
         return app_.settings().weather.units == "fahrenheit"
-            ? "Fahrenheit (\xC2\xB0F, mph)"
-            : "Celsius (\xC2\xB0C, km/h)";
+            ? "Fahrenheit (\xC2\xB0" "F, mph)"
+            : "Celsius (\xC2\xB0" "C, km/h)";
     }
 
     std::string WeatherPage::refresh_text() const
@@ -1286,7 +1289,7 @@ namespace Foyer {
     {
         bool f = app_.settings().weather.units == "fahrenheit";
         app_.ui().push(std::make_unique<ChoiceSheet>(app_, "Units",
-            std::vector<std::string>{"Celsius (\xC2\xB0C, km/h)", "Fahrenheit (\xC2\xB0F, mph)"},
+            std::vector<std::string>{"Celsius (\xC2\xB0" "C, km/h)", "Fahrenheit (\xC2\xB0" "F, mph)"},
             f ? 1 : 0,
             [this](int i) {
                 auto &w = app_.settings().weather;

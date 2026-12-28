@@ -144,13 +144,23 @@ namespace Foyer {
         return bits[b / w] & (1ul << (b % w));
     }
 
+    // The type of ioctl()'s request parameter: unsigned long in glibc, int in
+    // musl. A request number has 32 bits, and one that reads from the device
+    // has the top one set (_IOC_READ: EVIOCGBIT), so it does not fit in an
+    // int. Passed as it is, the constant overflows on musl; GCC says so under
+    // -Wpedantic, which is an error in the CI build (FOYER_WERROR). The cast
+    // at the two calls says that the conversion is meant; the 32 bits stay
+    // the same.
+    template <typename Req> Req ioctl_request(int (*)(int, Req, ...));   // declared only, for decltype
+    using ioctl_req_t = decltype(ioctl_request(ioctl));
+
     // A node whose only keys are KEY_POWER / KEY_SLEEP / KEY_WAKEUP (the HID
     // System Control collection). Grabbing it keeps acpid/logind from acting
     // on the remote's Power button.
     static bool is_system_node(int fd)
     {
         unsigned long keys[(KEY_MAX + 8 * sizeof(long)) / (8 * sizeof(long))] = {};
-        if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof keys), keys) < 0) return false;
+        if (ioctl(fd, (ioctl_req_t) EVIOCGBIT(EV_KEY, sizeof keys), keys) < 0) return false;
         bool any = false;
         for (int k = 1; k <= KEY_MAX; k++) {
             if (!test_bit(keys, k)) continue;
@@ -164,7 +174,7 @@ namespace Foyer {
     static bool is_pointer_node(int fd)
     {
         unsigned long rel[(REL_MAX + 8 * sizeof(long)) / (8 * sizeof(long))] = {};
-        if (ioctl(fd, EVIOCGBIT(EV_REL, sizeof rel), rel) < 0) return false;
+        if (ioctl(fd, (ioctl_req_t) EVIOCGBIT(EV_REL, sizeof rel), rel) < 0) return false;
         return test_bit(rel, REL_X);
     }
 
