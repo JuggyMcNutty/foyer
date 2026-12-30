@@ -435,8 +435,8 @@ void WeatherService::refresh(const WeatherRequest &req, std::function<void()> on
                                     (int) r2.ok, r2.exit_code);
             }
             finish(d, on_done);
-        });
-    });
+        }, JobQueue::Lane::Network);
+    }, JobQueue::Lane::Network);
 }
 
 void WeatherService::geocode(const std::string &query,
@@ -451,7 +451,7 @@ void WeatherService::geocode(const std::string &query,
         bool ok = res.ok && parse_geocode(res.output, places);
         if (!ok) Foyer::logger::info("weather: geocode failed (fetched={} exit={})", (int) res.ok, res.exit_code);
         if (done) done(ok, std::move(places));
-    });
+    }, JobQueue::Lane::Network);
 }
 
 void WeatherService::save_cache()

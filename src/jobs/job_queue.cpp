@@ -9,7 +9,8 @@
 
 Foyer::JobQueue::JobQueue()
 {
-    worker_ = std::thread(&JobQueue::worker_loop, this);
+    for (auto &w : workers_)
+        w.thread = std::thread([this, &w] { worker_loop(w); });
 }
 
 Foyer::JobQueue::~JobQueue()
@@ -20,62 +21,57 @@ Foyer::JobQueue::~JobQueue()
 void Foyer::JobQueue::stop()
 {
     {
-        std::unique_lock lock(queue_mutex_);
+        std::unique_lock lock(mutex_);
         if (stop_) return;
         stop_ = true;
+        auto &lookups = workers_[(size_t) Lane::Network].queue;
+        for (auto &job : lookups) jobs_.erase(job->id);
+        lookups.clear();
     }
-    cv_.notify_all();
-    if (worker_.joinable())
-        worker_.join();
+    for (auto &w : workers_) w.cv.notify_all();
+    for (auto &w : workers_)
+        if (w.thread.joinable()) w.thread.join();
 }
 
-uint32_t Foyer::JobQueue::run(const std::string &command, std::function<void(const JobResult&)> on_done)
+uint32_t Foyer::JobQueue::run(const std::string &command, std::function<void(const JobResult&)> on_done, Lane lane)
 {
-    return run_stream(command, nullptr, std::move(on_done));
+    return run_stream(command, nullptr, std::move(on_done), lane);
 }
 
 uint32_t Foyer::JobQueue::run_stream(const std::string &command,
                                   std::function<void(const std::string&)> on_progress,
-                                  std::function<void(const JobResult&)> on_done)
+                                  std::function<void(const JobResult&)> on_done, Lane lane)
 {
     uint32_t id;
     auto job = std::make_shared<Job>();
+    job->command = command;
+    job->on_done = std::move(on_done);
+    job->on_progress = std::move(on_progress);
+    Worker &w = workers_[(size_t) lane];
     {
-        std::unique_lock lock(jobs_mutex_);
-        id = next_id_++;
-        job->id = id;
-        job->command = command;
-        job->on_done = std::move(on_done);
-        job->on_progress = std::move(on_progress);
+        std::unique_lock lock(mutex_);
+        id = job->id = next_id_++;
         jobs_[id] = job;
-        queue_.push_back(id);
+        w.queue.push_back(std::move(job));
     }
-    cv_.notify_one();
+    w.cv.notify_one();
     Foyer::logger::debug("Job {} queued: {}", id, command);
     return id;
 }
 
-void Foyer::JobQueue::worker_loop()
+void Foyer::JobQueue::worker_loop(Worker &w)
 {
     while (true) {
-        uint32_t id;
-        {
-            std::unique_lock lock(queue_mutex_);
-            cv_.wait(lock, [&]{ return stop_ || !queue_.empty(); });
-            if (stop_ && queue_.empty())
-                break;
-            id = queue_.front();
-            queue_.pop_front();
-        }
         std::shared_ptr<Job> job;
         {
-            std::unique_lock lock(jobs_mutex_);
-            auto it = jobs_.find(id);
-            if (it != jobs_.end())
-                job = it->second;
+            std::unique_lock lock(mutex_);
+            w.cv.wait(lock, [&]{ return stop_ || !w.queue.empty(); });
+            if (w.queue.empty())
+                break;   // stopping
+            job = std::move(w.queue.front());
+            w.queue.pop_front();
         }
-        if (job)
-            execute(job);
+        execute(std::move(job));
     }
 }
 
@@ -146,7 +142,7 @@ bool Foyer::JobQueue::handle_event(const SDL_Event &event)
     uint32_t id = (uint32_t)(intptr_t) event.user.data1;
     std::shared_ptr<Job> job;
     {
-        std::unique_lock lock(jobs_mutex_);
+        std::unique_lock lock(mutex_);
         auto it = jobs_.find(id);
         if (it == jobs_.end())
             return true;
@@ -172,7 +168,10 @@ bool Foyer::JobQueue::handle_event(const SDL_Event &event)
             result = job->result;
             on_done = job->on_done;
         }
-        jobs_.erase(id);
+        {
+            std::unique_lock lock(mutex_);
+            jobs_.erase(id);
+        }
         if (on_done)
             on_done(result);
     }
@@ -181,7 +180,7 @@ bool Foyer::JobQueue::handle_event(const SDL_Event &event)
 
 bool Foyer::JobQueue::busy()
 {
-    std::unique_lock lock(jobs_mutex_);
+    std::unique_lock lock(mutex_);
     return !jobs_.empty();
 }
 

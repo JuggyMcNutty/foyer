@@ -235,6 +235,8 @@ namespace Foyer {
                     "Every mode your TV or monitor reports (EDID)");
         render_ = row("Render resolution", "Native", [this] { pick_render(); }, "sliders",
                       "Render below output and upscale (faster on low-power boards)");
+        switch_ = row("TV mode switching", "--", [this] { pick_switch_mode(); }, "display",
+                      "Apps may change refresh rate and HDR \xC2\xB7 the TV goes blank for a moment each time");
         kit::section(&b, "HDR");
         hdr_ = row("HDR", "--", [this] { pick_hdr(); }, "display",
                    app_.hdr_active() ? "Active \xC2\xB7 changing it restarts the session"
@@ -313,6 +315,11 @@ namespace Foyer {
             nits_ = n.empty() ? 203 : std::clamp(std::atoi(n.c_str()), 80, 1000);
             gamut_ = g.empty() ? -1 : std::clamp(std::atoi(g.c_str()), 0, 100);
             show_hdr_values();
+        });
+        app_.jobs().run(ctl("display", "switch/get"), [this](const JobResult &r) {
+            std::string m = kv(r.output, "switch");
+            switch_mode_ = m.empty() ? "all" : m;
+            show_switch_mode();
         });
         app_.jobs().run(ctl("display", "modes"), [this](const JobResult &r) {
             report_ = parse_display_report(r.output);
@@ -409,6 +416,34 @@ namespace Foyer {
         app_.jobs().run(ctl("display", "hdr/set", args), [this](const JobResult &res) {
             if (!res.ok) app_.toast("Could not save HDR settings", true);
         });
+    }
+
+    void DisplayPage::show_switch_mode()
+    {
+        switch_->set_value(switch_mode_ == "off" ? "Off" : switch_mode_ == "refresh" ? "Refresh rate only" :
+                           switch_mode_ == "hdr" ? "HDR only" : "On");
+    }
+
+    // foyer-app reads the setting whenever it starts an app: no restart.
+    void DisplayPage::pick_switch_mode()
+    {
+        std::vector<std::string> opts{"On \xE2\x80\x94 smoothest video",
+                                      "Refresh rate only \xE2\x80\x94 for films",
+                                      "HDR only \xE2\x80\x94 for web and Live TV",
+                                      "Off \xE2\x80\x94 less smooth, no blanking"},
+                                 vals{"all", "refresh", "hdr", "off"};
+        int sel = (int) (std::find(vals.begin(), vals.end(), switch_mode_) - vals.begin());
+        if (sel == (int) vals.size()) sel = 0;
+        app_.ui().push(std::make_unique<ChoiceSheet>(app_, "TV mode switching", opts, sel, [this, vals](int i) {
+            std::string v = vals[i];
+            if (v == switch_mode_) return;
+            app_.jobs().run(ctl("display", "switch/set", {v}), [this, v](const JobResult &res) {
+                if (!res.ok) { app_.toast("Could not save TV mode switching", true); return; }
+                switch_mode_ = v;
+                show_switch_mode();
+                app_.toast("Applies to the next app you start");
+            });
+        }));
     }
 
     void DisplayPage::pick_hdr()

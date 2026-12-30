@@ -46,6 +46,11 @@ namespace Foyer {
         kit::RowButton *hdr_ = nullptr, *sdr_nits_ = nullptr, *sdr_gamut_ = nullptr;
         std::string hdr_mode_ = "auto";
         int nits_ = 203, gamut_ = -1;   // gamut % (-1 = gamescope default)
+        // may apps change the TV's mode: "all" | "refresh" | "hdr" | "off"
+        kit::RowButton *switch_ = nullptr;
+        std::string switch_mode_ = "all";
+        void show_switch_mode();
+        void pick_switch_mode();
         void refresh();
         void pick_mode();
         void pick_render();

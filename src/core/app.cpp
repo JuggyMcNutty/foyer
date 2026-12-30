@@ -36,9 +36,9 @@ namespace Foyer {
         else dir = "/tmp/foyer";
         std::error_code ec;
         fs::create_directories(dir, ec);
-        auto file_sink = std::make_shared<spdlog::sinks::basic_lazy_file_sink_st>((fs::path(dir) / "foyer.log").string(), true);
+        auto file_sink = std::make_shared<spdlog::sinks::basic_lazy_file_sink_mt>((fs::path(dir) / "foyer.log").string(), true);
         file_sink->set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%l] %v");
-        auto console = std::make_shared<spdlog::sinks::stdout_color_sink_st>();
+        auto console = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
         const char *lvl = getenv("FOYER_LOG_STDERR");   // e.g. info (boot tests)
         console->set_level(lvl && *lvl ? spdlog::level::from_str(lvl) : spdlog::level::warn);
         console->set_pattern("[%^%l%$] %v");
@@ -253,7 +253,7 @@ App::App(const Options &o): opt_(o)
     cec_ = std::make_unique<Cec>();
 #endif
     build_root();
-    last_input_ = SDL_GetTicks();
+    idle_.touch(SDL_GetTicks());
     Foyer::logger::info("Foyer {} ready ({}x{}, theme '{}'){}", PROJECT_VERSION_STR,
                         engine_->metrics().width(), engine_->metrics().height(), settings_.theme,
                         opt_.overlay ? " [overlay]" : "");
@@ -783,8 +783,7 @@ std::optional<std::string> App::airmouse_device_name() const
 
 void App::dispatch(Action a)
 {
-    last_input_ = SDL_GetTicks();
-    if (screensaver_) { screensaver_ = false; ui::invalidate(); return; }
+    if (idle_.wake(SDL_GetTicks())) { ui::invalidate(); return; }
     if (app_proc_.alive() && !opt_.overlay) {
         // The app has focus; only global actions matter.
         if (a == Action::Home || a == Action::Menu) open_quick_panel();
@@ -842,7 +841,7 @@ void App::handle(SDL_Event &e)
             break;
         }
         case SDL_EVENT_TEXT_INPUT:
-            last_input_ = SDL_GetTicks();
+            idle_.touch(SDL_GetTicks());
             engine_->dispatch_text(e.text.text);
             break;
         case SDL_EVENT_GAMEPAD_ADDED:
@@ -863,13 +862,13 @@ void App::handle(SDL_Event &e)
         }
         case SDL_EVENT_MOUSE_MOTION:
             if (!settings_.airmouse.pointer) break;   // pointer input off
-            last_input_ = SDL_GetTicks();
+            idle_.touch(SDL_GetTicks());
             if (!app_proc_.alive() && !overlay_proc_.alive())
                 engine_->pointer_move(e.motion.x, e.motion.y);
             break;
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
             if (!settings_.airmouse.pointer) break;   // OK still arrives via the air mouse reader
-            last_input_ = SDL_GetTicks();
+            idle_.touch(SDL_GetTicks());
             if (app_proc_.alive() || overlay_proc_.alive()) break;   // app/panel owns the pointer
             if (e.button.button == SDL_BUTTON_LEFT && settings_.mouse_select)
                 engine_->pointer_click(1);
@@ -956,8 +955,9 @@ int App::run()
         Uint64 now = SDL_GetTicks();
         if (now - last_status_ > 5000 && !app_fg) refresh_status();
         if (now - last_weather_ > 30 * 60 * 1000 && !app_fg) refresh_weather();
-        if (settings_.screensaver && !app_fg && !screensaver_ &&
-            now - last_input_ > (Uint64) settings_.screensaver_idle_s * 1000) { screensaver_ = true; ui::invalidate(); }
+        // The overlay instance only ever shows on top of an app: it never dims.
+        if (idle_.tick(now, app_fg || opt_.overlay, settings_.screensaver,
+                       (Uint64) settings_.screensaver_idle_s * 1000)) ui::invalidate();
 
         float dt = std::min(0.1f, (now - last_frame_) / 1000.f);
         last_frame_ = now;
@@ -965,7 +965,7 @@ int App::run()
         if (app_fg) continue;   // the app is on screen; don't burn GPU
         if (anim || ui::is_invalid()) {
             engine_->paint();
-            if (screensaver_)
+            if (idle_.dimmed())
                 engine_->canvas().fill({0, 0, (float) engine_->metrics().width(), (float) engine_->metrics().height()},
                                        {0, 0, 0, (Uint8) (settings_.screensaver_dim * 255 / 100)});
             engine_->canvas().present();

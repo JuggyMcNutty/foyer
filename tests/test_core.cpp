@@ -1,4 +1,6 @@
 #define DOCTEST_CONFIG_IMPLEMENT
+#include "../src/core/idle.hpp"
+#include "../src/jobs/job_queue.hpp"
 #include "doctest.h"
 
 #include <fstream>
@@ -510,4 +512,74 @@ TEST_CASE("MSC press/release pairing, cross-node dedup and sweep") {
     CHECK(h2.at(6).first == true);
 }
 
+}
+
+TEST_SUITE("idle dimmer") {
+TEST_CASE("time in an app does not count as idle") {
+    Foyer::IdleDimmer d;
+    d.touch(1000);
+    // hours in an app: never dimmed
+    for (uint64_t t = 2000; t < 10'000'000; t += 200'000) {
+        CHECK_FALSE(d.tick(t, true, true, 300'000));
+        CHECK_FALSE(d.dimmed());
+    }
+    d.tick(10'000'000, true, true, 300'000);
+    // back in the launcher: the time starts anew and the first key counts
+    CHECK_FALSE(d.tick(10'000'100, false, true, 300'000));
+    CHECK_FALSE(d.wake(10'000'200));
+    CHECK_FALSE(d.tick(10'300'200, false, true, 300'000));
+    CHECK(d.tick(10'300'201, false, true, 300'000));
+    CHECK(d.dimmed());
+    // the first key only wakes the screen, the second one counts
+    CHECK(d.wake(10'300'300));
+    CHECK_FALSE(d.wake(10'300'301));
+}
+TEST_CASE("disabled, or an app that starts while dimmed") {
+    Foyer::IdleDimmer d;
+    CHECK_FALSE(d.tick(1'000'000, false, false, 1000));
+    CHECK(d.tick(1'000'001, false, true, 1000));
+    CHECK(d.tick(1'000'002, true, true, 1000));
+    CHECK_FALSE(d.dimmed());
+}
+}
+
+TEST_SUITE("job queue") {
+TEST_CASE("a hanging lookup does not hold up system jobs") {
+    REQUIRE(SDL_Init(SDL_INIT_EVENTS));
+    (void) Foyer::JobQueue::evt_done();
+    Foyer::JobQueue q;
+    std::string order;
+    q.run("sleep 1", [&](const Foyer::JobResult&) { order += "n"; }, Foyer::JobQueue::Lane::Network);
+    q.run("echo one", [&](const Foyer::JobResult &r) { CHECK(r.output == "one\n"); order += "1"; });
+    q.run("echo two", [&](const Foyer::JobResult&) { order += "2"; });
+    uint64_t t0 = SDL_GetTicks();
+    while (q.busy() && SDL_GetTicks() - t0 < 10'000) {
+        SDL_Event e;
+        if (SDL_WaitEventTimeout(&e, 100)) q.handle_event(e);
+    }
+    CHECK(order == "12n");
+}
+TEST_CASE("many jobs from the main thread: none is lost") {
+    REQUIRE(SDL_Init(SDL_INIT_EVENTS));
+    Foyer::JobQueue q;
+    int done = 0;
+    for (int i = 0; i < 200; i++) {
+        q.run(":", [&](const Foyer::JobResult&) { done++; });
+        q.run(":", [&](const Foyer::JobResult&) { done++; }, Foyer::JobQueue::Lane::Network);
+    }
+    uint64_t t0 = SDL_GetTicks();
+    while (q.busy() && SDL_GetTicks() - t0 < 20'000) {
+        SDL_Event e;
+        if (SDL_WaitEventTimeout(&e, 100)) q.handle_event(e);
+    }
+    CHECK(done == 400);
+}
+TEST_CASE("stop drops queued lookups") {
+    REQUIRE(SDL_Init(SDL_INIT_EVENTS));
+    Foyer::JobQueue q;
+    for (int i = 0; i < 20; i++) q.run("sleep 0.5", nullptr, Foyer::JobQueue::Lane::Network);
+    uint64_t t0 = SDL_GetTicks();
+    q.stop();
+    CHECK(SDL_GetTicks() - t0 < 3000);
+}
 }

@@ -10,6 +10,7 @@
 #include <SDL3/SDL.h>
 #include <spdlog/spdlog.h>
 
+#include "idle.hpp"
 #include "model.hpp"
 #include "weather.hpp"
 #include "../jobs/job_queue.hpp"
@@ -137,8 +138,8 @@ namespace Foyer {
         std::string app_title_, app_command_, app_log_;
         Uint64 app_started_ = 0;
         bool quit_ = false;
-        Uint64 last_input_ = 0, last_status_ = 0, last_frame_ = 0, last_weather_ = 0;
-        bool screensaver_ = false;
+        Uint64 last_status_ = 0, last_frame_ = 0, last_weather_ = 0;
+        IdleDimmer idle_;
         const void *power_sheet_ = nullptr;  // identity of the open power sheet (never dereferenced)
         int frames_ = 0;
 #ifdef FOYER_EVDEV
